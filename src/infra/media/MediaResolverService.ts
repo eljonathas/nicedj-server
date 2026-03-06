@@ -226,7 +226,7 @@ export class MediaResolverService implements IMediaResolver {
   private mapYouTubeSearchItem(
     item: NonNullable<YouTubeSearchResponse["items"]>[number],
   ): MediaSearchResult | null {
-    const sourceId = item.id?.videoId?.trim();
+    const sourceId = item.id?.videoId?.trim() || null;
     const title = item.snippet?.title?.trim();
     const artist = item.snippet?.channelTitle?.trim();
 
@@ -557,7 +557,7 @@ export class MediaResolverService implements IMediaResolver {
     }
   }
 
-  private isValidYouTubeId(videoId?: string): videoId is string {
+  private isValidYouTubeId(videoId: string | null): videoId is string {
     return Boolean(videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId));
   }
 
