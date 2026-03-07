@@ -3,9 +3,13 @@ import { db } from "../../../infra/db";
 import { playlistsTable, playlistTracksTable, tracksTable } from "../../../infra/db/schema";
 import { eq, and, asc } from "drizzle-orm";
 import { MediaResolverService } from "../../../infra/media/MediaResolverService";
+import { DrizzleUserRepository } from "../../../infra/repositories/DrizzleUserRepository";
+import { getPlaylistTrackXpOptions } from "../../../application/services/ProgressionPolicy";
+import { ProgressionService } from "../../../application/services/ProgressionService";
 
 export class PlaylistController {
     private mediaResolver = new MediaResolverService();
+    private progressionService = new ProgressionService(new DrizzleUserRepository());
 
     async list(c: Context) {
         const userId = c.get("userId") as string;
@@ -204,7 +208,16 @@ export class PlaylistController {
             position,
         });
 
-        return c.json({ track: { ...nextTrack, position } }, 201);
+        const progression = await this.progressionService.awardXp(
+            userId,
+            "playlist_track_added",
+            getPlaylistTrackXpOptions({
+                source: nextTrack.source,
+                sourceId: nextTrack.sourceId,
+            })
+        );
+
+        return c.json({ track: { ...nextTrack, position }, progression }, 201);
     }
 
     async removeTrack(c: Context) {

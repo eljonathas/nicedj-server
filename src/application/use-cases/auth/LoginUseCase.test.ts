@@ -36,6 +36,8 @@ describe("LoginUseCase", () => {
         expect(result.accessToken).toBe("mock-access-token");
         expect(result.refreshToken).toBe("mock-refresh-token");
         expect(result.user.username).toBe("dj_test");
+        expect(result.user.level).toBe(1);
+        expect(result.user.xp).toBe(0);
     });
 
     it("should throw NotFoundError if email does not exist", async () => {

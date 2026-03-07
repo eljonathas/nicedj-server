@@ -15,7 +15,7 @@ describe("User Entity", () => {
         expect(user.email).toBe("test@domain.com");
         expect(user.passwordHash).toBeDefined();
         expect(user.passwordHash).not.toBe("secret123");
-        expect(user.avatar).toBeNull();
+        expect(user.avatar).toBe("base01");
         expect(user.level).toBe(1);
         expect(user.xp).toBe(0);
     });

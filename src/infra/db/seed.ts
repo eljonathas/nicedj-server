@@ -4,7 +4,6 @@ import {
     roomsTable,
     roomRolesTable,
     badgesTable,
-    storeItemsTable,
     walletsTable,
 } from "./schema";
 
@@ -19,6 +18,7 @@ async function seed() {
         username: "admin",
         email: "admin@nicedj.com",
         passwordHash: adminPasswordHash,
+        avatar: "base01",
         level: 50,
         xp: 5000,
     }).onConflictDoNothing();
@@ -52,20 +52,11 @@ async function seed() {
     ];
     await db.insert(badgesTable).values(badges).onConflictDoNothing();
 
-    // Store items
-    const storeItems = [
-        { id: "item-001", name: "Blue Avatar", type: "avatar", price: 100, imageUrl: "/avatars/blue.png" },
-        { id: "item-002", name: "Red Avatar", type: "avatar", price: 100, imageUrl: "/avatars/red.png" },
-        { id: "item-003", name: "Gold Frame", type: "badge_frame", price: 500, imageUrl: "/frames/gold.png" },
-        { id: "item-004", name: "DJ Headphones", type: "cosmetic", price: 250, imageUrl: "/cosmetics/headphones.png" },
-        { id: "item-005", name: "Neon Glow", type: "cosmetic", price: 750, imageUrl: "/cosmetics/neon.png" },
-    ];
-    await db.insert(storeItemsTable).values(storeItems).onConflictDoNothing();
-
     // Admin wallet
     await db.insert(walletsTable).values({
         userId: "admin-uuid-001",
         balance: 10000,
+        diamonds: 250,
     }).onConflictDoNothing();
 
     console.log("✅ Seed complete!");

@@ -2,6 +2,7 @@ import { Context } from "hono";
 import { db } from "../../../infra/db";
 import { usersTable, badgesTable, userBadgesTable, fansTable } from "../../../infra/db/schema";
 import { eq, sql } from "drizzle-orm";
+import { presentUserAvatar } from "../../shared/avatarPresenter";
 
 export class UserController {
     async getProfile(c: Context) {
@@ -41,7 +42,7 @@ export class UserController {
             .where(eq(userBadgesTable.userId, userId));
 
         return c.json({
-            ...users[0],
+            ...(await presentUserAvatar(users[0])),
             fanCount: Number(fanCount[0]?.count ?? 0),
             badges,
         });

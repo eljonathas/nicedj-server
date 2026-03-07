@@ -1,5 +1,5 @@
 import { IUserRepository } from "../../domain/repositories/IUserRepository";
-import { User } from "../../domain/entities/User";
+import { DEFAULT_AVATAR_ID, User } from "../../domain/entities/User";
 import { db } from "../db";
 import { usersTable } from "../db/schema";
 import { eq } from "drizzle-orm";
@@ -29,7 +29,7 @@ export class DrizzleUserRepository implements IUserRepository {
             username: user.username,
             email: user.email,
             passwordHash: user.passwordHash,
-            avatar: user.avatar,
+            avatar: user.avatar ?? DEFAULT_AVATAR_ID,
             level: user.level,
             xp: user.xp,
             createdAt: user.createdAt,
@@ -41,7 +41,7 @@ export class DrizzleUserRepository implements IUserRepository {
         await db.update(usersTable).set({
             username: user.username,
             email: user.email,
-            avatar: user.avatar,
+            avatar: user.avatar ?? DEFAULT_AVATAR_ID,
             level: user.level,
             xp: user.xp,
             updatedAt: new Date(),
@@ -54,7 +54,7 @@ export class DrizzleUserRepository implements IUserRepository {
             username: record.username,
             email: record.email,
             passwordHash: record.passwordHash,
-            avatar: record.avatar,
+            avatar: record.avatar ?? DEFAULT_AVATAR_ID,
             level: record.level,
             xp: record.xp,
             createdAt: record.createdAt,

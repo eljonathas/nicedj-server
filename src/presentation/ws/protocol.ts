@@ -53,6 +53,7 @@ export type ServerEvent =
     | "purchase_completed"
     | "inventory_updated"
     | "xp_updated"
+    | "wallet_updated"
     | "level_up"
     | "badge_awarded"
     | "fan_added"

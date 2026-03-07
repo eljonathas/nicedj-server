@@ -3,15 +3,30 @@ import { CreateRoomUseCase } from '../../../application/use-cases/rooms/CreateRo
 import { JoinRoomUseCase } from '../../../application/use-cases/rooms/JoinRoomUseCase';
 import { DrizzleRoomRepository } from '../../../infra/repositories/DrizzleRoomRepository';
 import { DrizzleUserRepository } from '../../../infra/repositories/DrizzleUserRepository';
+import { db } from '../../../infra/db';
+import { roomsTable, usersTable } from '../../../infra/db/schema';
 import { ApplicationError, NotFoundError, ConflictError } from '../../../application/errors/ApplicationError';
 import { InvalidDomainError } from '../../../domain/errors/InvalidDomainError';
+import { eq } from 'drizzle-orm';
+
+type RoomRuntimeAccessor = {
+    getPublicRoomState: (roomId: string) => {
+        activeUsersCount: number;
+        activeUsers: Array<{ id: string; username: string; avatar: string | null }>;
+        currentPlayback: {
+            title: string;
+            artist: string;
+            thumbnailUrl: string | null;
+        } | null;
+    };
+};
 
 export class RoomController {
     private createRoomUseCase: CreateRoomUseCase;
     private joinRoomUseCase: JoinRoomUseCase;
     private roomRepository: DrizzleRoomRepository;
 
-    constructor() {
+    constructor(private roomRuntime?: RoomRuntimeAccessor) {
         this.roomRepository = new DrizzleRoomRepository();
         const userRepository = new DrizzleUserRepository();
         this.createRoomUseCase = new CreateRoomUseCase(this.roomRepository, userRepository);
@@ -20,16 +35,42 @@ export class RoomController {
 
     async list(c: Context) {
         try {
-            const rooms = await this.roomRepository.findAll(50, 0);
-            return c.json(rooms.map(r => ({
-                id: r.id,
-                name: r.name,
-                slug: r.slug,
-                description: r.description,
-                ownerId: r.ownerId,
-                capacity: r.capacity,
-                isPrivate: r.isPrivate,
-            })));
+            const rooms = await db
+                .select({
+                    id: roomsTable.id,
+                    name: roomsTable.name,
+                    slug: roomsTable.slug,
+                    description: roomsTable.description,
+                    ownerId: roomsTable.ownerId,
+                    ownerUsername: usersTable.username,
+                    capacity: roomsTable.capacity,
+                    isPrivate: roomsTable.isPrivate,
+                })
+                .from(roomsTable)
+                .leftJoin(usersTable, eq(usersTable.id, roomsTable.ownerId))
+                .limit(50);
+
+            return c.json(rooms.map((room) => {
+                const runtime = this.roomRuntime?.getPublicRoomState(room.id) ?? {
+                    activeUsersCount: 0,
+                    activeUsers: [],
+                    currentPlayback: null,
+                };
+
+                return {
+                    id: room.id,
+                    name: room.name,
+                    slug: room.slug,
+                    description: room.description,
+                    ownerId: room.ownerId,
+                    ownerUsername: room.ownerUsername ?? 'host',
+                    capacity: room.capacity,
+                    isPrivate: room.isPrivate,
+                    activeUsersCount: runtime.activeUsersCount,
+                    activeUsers: runtime.activeUsers,
+                    currentPlayback: runtime.currentPlayback,
+                };
+            }));
         } catch {
             return c.json({ error: "Internal server error" }, 500);
         }
@@ -38,7 +79,21 @@ export class RoomController {
     async getBySlug(c: Context) {
         try {
             const slug = c.req.param("slug") || "";
-            const room = await this.roomRepository.findBySlug(slug);
+            const rooms = await db
+                .select({
+                    id: roomsTable.id,
+                    name: roomsTable.name,
+                    slug: roomsTable.slug,
+                    description: roomsTable.description,
+                    ownerId: roomsTable.ownerId,
+                    ownerUsername: usersTable.username,
+                    capacity: roomsTable.capacity,
+                    isPrivate: roomsTable.isPrivate,
+                })
+                .from(roomsTable)
+                .leftJoin(usersTable, eq(usersTable.id, roomsTable.ownerId))
+                .where(eq(roomsTable.slug, slug));
+            const room = rooms[0];
             if (!room) {
                 return c.json({ error: "Room not found" }, 404);
             }
@@ -48,6 +103,7 @@ export class RoomController {
                 slug: room.slug,
                 description: room.description,
                 ownerId: room.ownerId,
+                ownerUsername: room.ownerUsername ?? 'host',
                 capacity: room.capacity,
                 isPrivate: room.isPrivate,
             });

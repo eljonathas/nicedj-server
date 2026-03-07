@@ -1,5 +1,7 @@
 import { InvalidDomainError } from "../errors/InvalidDomainError";
 
+export const DEFAULT_AVATAR_ID = "base01";
+
 export interface UserProps {
     id: string;
     username: string;
@@ -47,7 +49,7 @@ export class User {
             username: props.username,
             email: props.email,
             passwordHash,
-            avatar: props.avatar || null,
+            avatar: props.avatar || DEFAULT_AVATAR_ID,
             level: 1,
             xp: 0,
             createdAt: new Date(),

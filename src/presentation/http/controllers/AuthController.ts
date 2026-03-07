@@ -5,6 +5,7 @@ import { DrizzleUserRepository } from '../../../infra/repositories/DrizzleUserRe
 import { JwtService } from '../../../infra/auth/JwtService';
 import { ApplicationError } from '../../../application/errors/ApplicationError';
 import { InvalidDomainError } from '../../../domain/errors/InvalidDomainError';
+import { presentUserAvatar } from '../../shared/avatarPresenter';
 
 export class AuthController {
     private registerUserUseCase: RegisterUserUseCase;
@@ -26,7 +27,6 @@ export class AuthController {
                 username: body.username,
                 email: body.email,
                 password: body.password,
-                avatar: body.avatar,
             });
 
             return c.json(result, 201);
@@ -46,7 +46,10 @@ export class AuthController {
                 password: body.password,
             });
 
-            return c.json(result, 200);
+            return c.json({
+                ...result,
+                user: await presentUserAvatar(result.user),
+            }, 200);
         } catch (error: any) {
             if (error instanceof ApplicationError || error instanceof InvalidDomainError) {
                 return c.json({ error: error.message }, 401);
@@ -67,7 +70,9 @@ export class AuthController {
             userId: user.id,
             username: user.username,
             email: user.email,
-            avatar: user.avatar,
+            ...(await presentUserAvatar({ avatar: user.avatar })),
+            level: user.level,
+            xp: user.xp,
         });
     }
 }

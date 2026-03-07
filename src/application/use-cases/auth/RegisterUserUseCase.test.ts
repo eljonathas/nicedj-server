@@ -30,6 +30,8 @@ describe("RegisterUserUseCase", () => {
         expect(response.id).toBeDefined();
         expect(response.username).toBe("new_dj");
         expect(response.email).toBe("newdj@test.com");
+        expect(response.level).toBe(1);
+        expect(response.xp).toBe(0);
         expect((mockUserRepository.save as any).mock.calls.length).toBe(1);
     });
 

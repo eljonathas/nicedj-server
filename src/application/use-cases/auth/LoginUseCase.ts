@@ -15,6 +15,8 @@ export interface LoginResponse {
         username: string;
         email: string;
         avatar: string | null;
+        level: number;
+        xp: number;
     };
 }
 
@@ -48,6 +50,8 @@ export class LoginUseCase {
                 username: user.username,
                 email: user.email,
                 avatar: user.avatar,
+                level: user.level,
+                xp: user.xp,
             },
         };
     }

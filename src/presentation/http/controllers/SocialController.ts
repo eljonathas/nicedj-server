@@ -2,6 +2,7 @@ import { Context } from "hono";
 import { db } from "../../../infra/db";
 import { fansTable, friendshipsTable, usersTable } from "../../../infra/db/schema";
 import { eq, and, or } from "drizzle-orm";
+import { presentUserAvatarList } from "../../shared/avatarPresenter";
 
 export class SocialController {
     async follow(c: Context) {
@@ -56,7 +57,7 @@ export class SocialController {
             .innerJoin(usersTable, eq(fansTable.followerId, usersTable.id))
             .where(eq(fansTable.followeeId, userId));
 
-        return c.json(followers);
+        return c.json(await presentUserAvatarList(followers));
     }
 
     async getFollowing(c: Context) {
@@ -74,7 +75,7 @@ export class SocialController {
             .innerJoin(usersTable, eq(fansTable.followeeId, usersTable.id))
             .where(eq(fansTable.followerId, userId));
 
-        return c.json(following);
+        return c.json(await presentUserAvatarList(following));
     }
 
     async sendFriendRequest(c: Context) {
@@ -193,12 +194,14 @@ export class SocialController {
             .where(or(...friendIds.map((id) => eq(usersTable.id, id))));
 
         return c.json(
-            friends.map((f) => ({
-                ...f,
-                friendshipId: friendships.find(
-                    (fs) => fs.requesterId === f.id || fs.receiverId === f.id
-                )?.id,
-            }))
+            await presentUserAvatarList(
+                friends.map((f) => ({
+                    ...f,
+                    friendshipId: friendships.find(
+                        (fs) => fs.requesterId === f.id || fs.receiverId === f.id
+                    )?.id,
+                }))
+            )
         );
     }
 
@@ -222,6 +225,6 @@ export class SocialController {
                 )
             );
 
-        return c.json(pending);
+        return c.json(await presentUserAvatarList(pending));
     }
 }

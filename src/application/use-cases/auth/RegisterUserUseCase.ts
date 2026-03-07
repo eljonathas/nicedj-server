@@ -13,6 +13,8 @@ export interface RegisterUserResponse {
     id: string;
     username: string;
     email: string;
+    level: number;
+    xp: number;
 }
 
 export class RegisterUserUseCase {
@@ -33,7 +35,6 @@ export class RegisterUserUseCase {
             username: request.username,
             email: request.email,
             password: request.password,
-            avatar: request.avatar,
         });
 
         await this.userRepository.save(user);
@@ -42,6 +43,8 @@ export class RegisterUserUseCase {
             id: user.id,
             username: user.username,
             email: user.email,
+            level: user.level,
+            xp: user.xp,
         };
     }
 }

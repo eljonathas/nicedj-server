@@ -20,13 +20,18 @@ const app = new Hono();
 app.use('*', cors());
 
 const authController = new AuthController();
-const roomController = new RoomController();
 const playlistController = new PlaylistController();
 const mediaController = new MediaController();
 const economyController = new EconomyController();
 const socialController = new SocialController();
 const userController = new UserController();
 const chatController = new ChatController();
+
+const roomRepository = new DrizzleRoomRepository();
+const userRepository = new DrizzleUserRepository();
+const sendChatUseCase = new SendChatMessageUseCase(roomRepository, userRepository);
+const wsGateway = new WsGateway(sendChatUseCase);
+const roomController = new RoomController(wsGateway);
 
 // Public routes
 app.post('/api/auth/register', (c) => authController.register(c));
@@ -57,6 +62,7 @@ app.delete('/api/playlists/:id/tracks/:trackId', authMiddleware, (c) => playlist
 // Protected routes — Economy
 app.get('/api/wallet', authMiddleware, (c) => economyController.getBalance(c));
 app.post('/api/store/purchase', authMiddleware, (c) => economyController.purchase(c));
+app.post('/api/store/equip', authMiddleware, (c) => economyController.equip(c));
 app.get('/api/inventory', authMiddleware, (c) => economyController.getInventory(c));
 
 // Protected routes — Social
@@ -80,11 +86,6 @@ app.post('/api/rooms/:roomId/clear-chat', authMiddleware, (c) => chatController.
 app.get('/health', (c) => c.json({ status: 'ok', version: 'v1', timestamp: new Date().toISOString() }));
 
 // WS Gateway setup
-const roomRepository = new DrizzleRoomRepository();
-const userRepository = new DrizzleUserRepository();
-const sendChatUseCase = new SendChatMessageUseCase(roomRepository, userRepository);
-const wsGateway = new WsGateway(sendChatUseCase);
-
 const port = Number(process.env.PORT) || 3000;
 
 type UpgradeServer = {

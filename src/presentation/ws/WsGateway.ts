@@ -1,5 +1,11 @@
 import type { ServerWebSocket } from "bun";
 import { and, asc, eq } from "drizzle-orm";
+import {
+    getDjPlaybackXpOptions,
+    getVoteXpOptions,
+    isDjPlaybackEligibleForXp,
+} from "../../application/services/ProgressionPolicy";
+import { ProgressionService, type ProgressionUpdate } from "../../application/services/ProgressionService";
 import { SendChatMessageUseCase } from "../../application/use-cases/chat/SendChatMessageUseCase";
 import { PlaybackState } from "../../domain/entities/PlaybackState";
 import { RoomQueue } from "../../domain/entities/RoomQueue";
@@ -9,6 +15,8 @@ import { VoteSnapshot } from "../../domain/services/VoteSnapshot";
 import { JwtService } from "../../infra/auth/JwtService";
 import { db } from "../../infra/db";
 import { MediaResolverService } from "../../infra/media/MediaResolverService";
+import { DrizzleUserRepository } from "../../infra/repositories/DrizzleUserRepository";
+import { resolveUserAvatar } from "../shared/avatarPresenter";
 import {
     playlistTracksTable,
     playlistsTable,
@@ -39,6 +47,8 @@ type RoomPresenceEntry = {
     connections: number;
 };
 
+type PresenceReleaseResult = "missing" | "decremented" | "deferred" | "removed";
+
 type RoomRuntime = {
     queue: RoomQueue;
     playback: PlaybackState;
@@ -51,19 +61,33 @@ type PlaylistHead = {
     trackIds: string[];
 };
 
+type PublicRoomState = {
+    activeUsersCount: number;
+    activeUsers: Array<{ id: string; username: string; avatar: string | null }>;
+    currentPlayback: {
+        title: string;
+        artist: string;
+        thumbnailUrl: string | null;
+    } | null;
+};
+
 export class WsGateway {
     private activeSockets: Set<BunWS> = new Set();
     private connections: Map<string, BunWS> = new Map();
     private roomMembers: Map<string, Map<string, RoomPresenceEntry>> = new Map();
     private roomRuntime: Map<string, RoomRuntime> = new Map();
+    private pendingDisconnects: Map<string, ReturnType<typeof setTimeout>> = new Map();
+    private disconnectGraceMs: number;
     private jwtService: JwtService;
     private mediaResolver = new MediaResolverService();
+    private progressionService = new ProgressionService(new DrizzleUserRepository());
 
     constructor(
         private sendChatMessageUseCase: SendChatMessageUseCase,
         jwtService?: JwtService
     ) {
         this.jwtService = jwtService || new JwtService();
+        this.disconnectGraceMs = this.resolveDisconnectGraceMs();
         setInterval(() => {
             void this.tickRooms();
         }, 1000);
@@ -97,6 +121,31 @@ export class WsGateway {
 
     onClose(ws: BunWS) {
         void this.handleSocketClose(ws);
+    }
+
+    getPublicRoomState(roomId: string): PublicRoomState {
+        const roomMap = this.roomMembers.get(roomId);
+        const runtime = this.roomRuntime.get(roomId);
+        const track = runtime?.playback.track ?? null;
+        const activeUsers = roomMap
+            ? Array.from(roomMap.entries()).map(([id, member]) => ({
+                id,
+                username: member.username,
+                avatar: member.avatar,
+            }))
+            : [];
+
+        return {
+            activeUsersCount: activeUsers.length,
+            activeUsers,
+            currentPlayback: track
+                ? {
+                    title: track.title,
+                    artist: track.artist,
+                    thumbnailUrl: track.thumbnailUrl || null,
+                }
+                : null,
+        };
     }
 
     async onMessage(ws: BunWS, raw: string | Buffer) {
@@ -145,7 +194,7 @@ export class WsGateway {
                     break;
 
                 case "vote":
-                    this.handleVote(ws, parsed.payload as { type: VoteType }, requestId);
+                    await this.handleVote(ws, parsed.payload as { type: VoteType }, requestId);
                     break;
 
                 default:
@@ -165,12 +214,15 @@ export class WsGateway {
         const previousRoomId = ws.data.roomId;
         const nextRoomId = payload.roomId;
 
+        this.cancelPendingDisconnect(nextRoomId, ws.data.userId);
+
         if (previousRoomId && previousRoomId !== nextRoomId) {
+            this.cancelPendingDisconnect(previousRoomId, ws.data.userId);
             ws.unsubscribe(`room:${previousRoomId}`);
-            const removed = this.removePresence(previousRoomId, ws.data.userId);
+            const removed = this.releasePresence(previousRoomId, ws.data.userId);
             ws.data.roomId = undefined;
 
-            if (removed) {
+            if (removed === "removed") {
                 const queueChanged = await this.removeUserFromQueue(previousRoomId, ws.data.userId);
                 if (queueChanged) {
                     await this.publishRoomSnapshot(previousRoomId);
@@ -223,12 +275,13 @@ export class WsGateway {
         }
 
         const roomId = ws.data.roomId;
+        this.cancelPendingDisconnect(roomId, ws.data.userId);
         ws.unsubscribe(`room:${roomId}`);
         ws.data.roomId = undefined;
 
-        const removed = this.removePresence(roomId, ws.data.userId);
+        const removed = this.releasePresence(roomId, ws.data.userId);
 
-        if (removed) {
+        if (removed === "removed") {
             const queueChanged = await this.removeUserFromQueue(roomId, ws.data.userId);
             if (queueChanged) {
                 await this.publishRoomSnapshot(roomId);
@@ -308,7 +361,7 @@ export class WsGateway {
         ws.send(createAck("leave_queue", requestId || "", { roomId }));
     }
 
-    private handleVote(ws: BunWS, payload: { type: VoteType }, requestId?: string) {
+    private async handleVote(ws: BunWS, payload: { type: VoteType }, requestId?: string) {
         if (!ws.data.roomId) {
             ws.send(createError("Not in a room", requestId));
             return;
@@ -321,6 +374,7 @@ export class WsGateway {
 
         const runtime = this.getRoomRuntime(ws.data.roomId);
         const track = runtime.playback.track;
+        const previousVote = runtime.votes.getUserVote(ws.data.userId)?.type;
 
         if (!track) {
             ws.send(createError("No track is playing", requestId));
@@ -345,6 +399,36 @@ export class WsGateway {
         );
         this.publishToRoom(ws.data.roomId, createEvent("votes_snapshot", runtime.votes.toJSON()));
 
+        if (payload.type !== previousVote) {
+            let progression: ProgressionUpdate | null = null;
+
+            if (payload.type === "woot") {
+                progression = await this.progressionService.awardXp(
+                    ws.data.userId,
+                    "vote_woot",
+                    getVoteXpOptions({
+                        source: track.source,
+                        sourceId: track.sourceId,
+                        durationMs: track.durationMs,
+                    }, "woot")
+                );
+            }
+
+            if (payload.type === "grab") {
+                progression = await this.progressionService.awardXp(
+                    ws.data.userId,
+                    "vote_grab",
+                    getVoteXpOptions({
+                        source: track.source,
+                        sourceId: track.sourceId,
+                        durationMs: track.durationMs,
+                    }, "grab")
+                );
+            }
+
+            this.publishProgressionUpdate(progression);
+        }
+
         ws.send(createAck("vote", requestId || "", { type: payload.type }));
     }
 
@@ -361,22 +445,14 @@ export class WsGateway {
         }
 
         const roomId = ws.data.roomId;
-        const removed = this.removePresence(roomId, ws.data.userId);
         ws.unsubscribe(`room:${roomId}`);
+        const released = this.releasePresence(roomId, ws.data.userId, { defer: true });
 
-        if (!removed) {
+        if (released !== "deferred") {
             return;
         }
 
-        const queueChanged = await this.removeUserFromQueue(roomId, ws.data.userId);
-        if (queueChanged) {
-            await this.publishRoomSnapshot(roomId);
-        }
-
-        this.publishToRoom(
-            roomId,
-            createEvent("user_left", { userId: ws.data.userId, username: ws.data.username })
-        );
+        this.schedulePendingDisconnect(roomId, ws.data.userId, ws.data.username);
     }
 
     private getRoomRuntime(roomId: string): RoomRuntime {
@@ -396,7 +472,10 @@ export class WsGateway {
         for (const [roomId, runtime] of this.roomRuntime.entries()) {
             if (!runtime.playback.track) continue;
 
-            if (runtime.playback.hasEnded(Date.now())) {
+            const now = Date.now();
+
+            if (runtime.playback.hasEnded(now)) {
+                await this.rewardCompletedDjPlayback(runtime, now);
                 await this.advancePlayback(roomId);
                 await this.publishRoomSnapshot(roomId);
             }
@@ -617,7 +696,7 @@ export class WsGateway {
 
         return {
             username: users[0]?.username ?? this.connections.get(userId)?.data.username ?? userId,
-            avatar: users[0]?.avatar ?? null,
+            avatar: await resolveUserAvatar(users[0]?.avatar),
             role: roles[0]?.role ?? "guest",
         };
     }
@@ -651,12 +730,16 @@ export class WsGateway {
         return true;
     }
 
-    private removePresence(roomId: string, userId: string): boolean {
+    private releasePresence(
+        roomId: string,
+        userId: string,
+        options: { defer?: boolean } = {}
+    ): PresenceReleaseResult {
         const roomMap = this.roomMembers.get(roomId);
-        if (!roomMap) return false;
+        if (!roomMap) return "missing";
 
         const existing = roomMap.get(userId);
-        if (!existing) return false;
+        if (!existing) return "missing";
 
         if (existing.connections > 1) {
             roomMap.set(userId, {
@@ -665,6 +748,33 @@ export class WsGateway {
                 role: existing.role,
                 connections: existing.connections - 1,
             });
+            return "decremented";
+        }
+
+        if (options.defer) {
+            roomMap.set(userId, {
+                username: existing.username,
+                avatar: existing.avatar,
+                role: existing.role,
+                connections: 0,
+            });
+            return "deferred";
+        }
+
+        roomMap.delete(userId);
+        if (roomMap.size === 0) {
+            this.roomMembers.delete(roomId);
+        }
+
+        return "removed";
+    }
+
+    private removeDeferredPresence(roomId: string, userId: string): boolean {
+        const roomMap = this.roomMembers.get(roomId);
+        if (!roomMap) return false;
+
+        const existing = roomMap.get(userId);
+        if (!existing || existing.connections > 0) {
             return false;
         }
 
@@ -744,7 +854,130 @@ export class WsGateway {
         }
     }
 
+    private publishToUser(userId: string, message: string) {
+        for (const socket of this.activeSockets) {
+            if (socket.data.userId === userId) {
+                socket.send(message);
+            }
+        }
+    }
+
+    private publishProgressionUpdate(update: ProgressionUpdate | null) {
+        if (!update) {
+            return;
+        }
+
+        this.publishToUser(update.userId, createEvent("xp_updated", {
+            action: update.action,
+            xpGained: update.xpGained,
+            xp: update.xp,
+            level: update.level,
+        }));
+
+        if (update.coinsGained > 0) {
+            this.publishToUser(update.userId, createEvent("wallet_updated", {
+                action: update.action,
+                coinsGained: update.coinsGained,
+                levelUpCoinsGained: update.levelUpCoinsGained,
+                coins: update.coins,
+                diamonds: update.diamonds,
+            }));
+        }
+
+        if (update.leveledUp) {
+            this.publishToUser(update.userId, createEvent("level_up", {
+                action: update.action,
+                xpGained: update.xpGained,
+                coinsGained: update.coinsGained,
+                xp: update.xp,
+                level: update.level,
+                previousLevel: update.previousLevel,
+            }));
+        }
+    }
+
+    private async rewardCompletedDjPlayback(runtime: RoomRuntime, currentServerTimeMs: number) {
+        const track = runtime.playback.track;
+        const djId = runtime.playback.djId;
+
+        if (!track || !djId) {
+            return;
+        }
+
+        const playedMs = runtime.playback.getCurrentPositionMs(currentServerTimeMs);
+        if (!isDjPlaybackEligibleForXp({
+            source: track.source,
+            sourceId: track.sourceId,
+            durationMs: track.durationMs,
+        }, playedMs)) {
+            return;
+        }
+
+        this.publishProgressionUpdate(
+            await this.progressionService.awardXp(
+                djId,
+                "dj_track_played",
+                getDjPlaybackXpOptions({
+                    source: track.source,
+                    sourceId: track.sourceId,
+                })
+            )
+        );
+    }
+
     private async publishRoomSnapshot(roomId: string) {
         this.publishToRoom(roomId, createEvent("room_state_snapshot", await this.buildRoomSnapshot(roomId)));
+    }
+
+    private resolveDisconnectGraceMs() {
+        const configured = Number(process.env.WS_DISCONNECT_GRACE_MS ?? "15000");
+        if (!Number.isFinite(configured)) {
+            return 15000;
+        }
+
+        return Math.max(3000, configured);
+    }
+
+    private getPendingDisconnectKey(roomId: string, userId: string) {
+        return `${roomId}:${userId}`;
+    }
+
+    private cancelPendingDisconnect(roomId: string, userId: string) {
+        const key = this.getPendingDisconnectKey(roomId, userId);
+        const timeoutId = this.pendingDisconnects.get(key);
+
+        if (!timeoutId) {
+            return;
+        }
+
+        clearTimeout(timeoutId);
+        this.pendingDisconnects.delete(key);
+    }
+
+    private schedulePendingDisconnect(roomId: string, userId: string, username: string) {
+        this.cancelPendingDisconnect(roomId, userId);
+
+        const key = this.getPendingDisconnectKey(roomId, userId);
+        const timeoutId = setTimeout(() => {
+            void this.finalizePendingDisconnect(roomId, userId, username);
+        }, this.disconnectGraceMs);
+
+        this.pendingDisconnects.set(key, timeoutId);
+    }
+
+    private async finalizePendingDisconnect(roomId: string, userId: string, username: string) {
+        this.pendingDisconnects.delete(this.getPendingDisconnectKey(roomId, userId));
+
+        const removed = this.removeDeferredPresence(roomId, userId);
+        if (!removed) {
+            return;
+        }
+
+        const queueChanged = await this.removeUserFromQueue(roomId, userId);
+        if (queueChanged) {
+            await this.publishRoomSnapshot(roomId);
+        }
+
+        this.publishToRoom(roomId, createEvent("user_left", { userId, username }));
     }
 }

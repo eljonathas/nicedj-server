@@ -107,6 +107,7 @@ export const userBadgesTable = pgTable("user_badges", {
 export const walletsTable = pgTable("wallets", {
     userId: varchar("user_id", { length: 36 }).references(() => usersTable.id).primaryKey(),
     balance: integer("balance").default(0).notNull(),
+    diamonds: integer("diamonds").default(0).notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
@@ -128,6 +129,7 @@ export const inventoryTable = pgTable("inventory", {
     purchasedAt: timestamp("purchased_at").defaultNow().notNull(),
 }, (t) => [
     index("inventory_user_idx").on(t.userId),
+    uniqueIndex("inventory_user_item_idx").on(t.userId, t.storeItemId),
 ]);
 
 export const transactionsTable = pgTable("transactions", {
