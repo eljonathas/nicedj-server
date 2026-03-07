@@ -1,4 +1,4 @@
-import { Context } from "hono";
+import type { Context } from "hono";
 import { db } from "../../../infra/db";
 import { fansTable, friendshipsTable, usersTable } from "../../../infra/db/schema";
 import { eq, and, or } from "drizzle-orm";
@@ -7,7 +7,7 @@ import { presentUserAvatarList } from "../../shared/avatarPresenter";
 export class SocialController {
     async follow(c: Context) {
         const followerId = c.get("userId") as string;
-        const followeeId = c.req.param("userId");
+        const followeeId = c.req.param("userId") || "";
 
         if (followerId === followeeId) {
             return c.json({ error: "Cannot follow yourself" }, 400);
@@ -33,7 +33,7 @@ export class SocialController {
 
     async unfollow(c: Context) {
         const followerId = c.get("userId") as string;
-        const followeeId = c.req.param("userId");
+        const followeeId = c.req.param("userId") || "";
 
         await db
             .delete(fansTable)
@@ -80,7 +80,7 @@ export class SocialController {
 
     async sendFriendRequest(c: Context) {
         const requesterId = c.get("userId") as string;
-        const receiverId = c.req.param("userId");
+        const receiverId = c.req.param("userId") || "";
 
         if (requesterId === receiverId) {
             return c.json({ error: "Cannot send a friend request to yourself" }, 400);
@@ -113,18 +113,19 @@ export class SocialController {
 
     async acceptFriendRequest(c: Context) {
         const userId = c.get("userId") as string;
-        const requestId = c.req.param("requestId");
+        const requestId = c.req.param("requestId") || "";
 
         const requests = await db
             .select()
             .from(friendshipsTable)
             .where(and(eq(friendshipsTable.id, requestId), eq(friendshipsTable.receiverId, userId)));
 
-        if (requests.length === 0) {
+        const request = requests[0];
+        if (!request) {
             return c.json({ error: "Request not found" }, 404);
         }
 
-        if (requests[0].status !== "pending") {
+        if (request.status !== "pending") {
             return c.json({ error: "Request is not pending" }, 400);
         }
 
@@ -138,7 +139,7 @@ export class SocialController {
 
     async rejectFriendRequest(c: Context) {
         const userId = c.get("userId") as string;
-        const requestId = c.req.param("requestId");
+        const requestId = c.req.param("requestId") || "";
 
         const requests = await db
             .select()
@@ -159,9 +160,35 @@ export class SocialController {
 
     async removeFriend(c: Context) {
         const userId = c.get("userId") as string;
-        const friendshipId = c.req.param("friendshipId");
+        const friendshipId = c.req.param("friendshipId") || "";
 
-        await db.delete(friendshipsTable).where(eq(friendshipsTable.id, friendshipId));
+        const friendship = await db
+            .select({ id: friendshipsTable.id })
+            .from(friendshipsTable)
+            .where(
+                and(
+                    eq(friendshipsTable.id, friendshipId),
+                    or(
+                        eq(friendshipsTable.requesterId, userId),
+                        eq(friendshipsTable.receiverId, userId)
+                    )
+                )
+            );
+
+        if (!friendship[0]) {
+            return c.json({ error: "Friendship not found" }, 404);
+        }
+
+        await db.delete(friendshipsTable)
+            .where(
+                and(
+                    eq(friendshipsTable.id, friendshipId),
+                    or(
+                        eq(friendshipsTable.requesterId, userId),
+                        eq(friendshipsTable.receiverId, userId)
+                    )
+                )
+            );
 
         return c.json({ success: true });
     }

@@ -1,5 +1,5 @@
 import type { ServerWebSocket } from "bun";
-import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import {
     getDjPlaybackXpOptions,
     getVoteXpOptions,
@@ -10,7 +10,7 @@ import { SendChatMessageUseCase } from "../../application/use-cases/chat/SendCha
 import { PlaybackState } from "../../domain/entities/PlaybackState";
 import { normalizePlatformRoleName, type PlatformRoleName } from "../../domain/entities/PlatformRole";
 import { RoomQueue } from "../../domain/entities/RoomQueue";
-import { normalizeRoomRoleName, RoomRole, type Permission, type RoomRoleName } from "../../domain/entities/RoomRole";
+import { normalizeRoomRoleName, RoomRole, type RoomRoleName } from "../../domain/entities/RoomRole";
 import { Track } from "../../domain/entities/Track";
 import { Vote, type VoteType } from "../../domain/entities/Vote";
 import { VoteSnapshot } from "../../domain/services/VoteSnapshot";
@@ -19,6 +19,7 @@ import { db } from "../../infra/db";
 import { MediaResolverService } from "../../infra/media/MediaResolverService";
 import { DrizzleUserRepository } from "../../infra/repositories/DrizzleUserRepository";
 import { resolveUserAvatar } from "../shared/avatarPresenter";
+import { assertRoomPermission, getRoomAccessContext } from "../shared/roomAccess";
 import {
     auditLogsTable,
     bansTable,
@@ -38,6 +39,7 @@ import {
     type ClientCommand,
     type WsMessage,
 } from "./protocol";
+import { extractWebSocketToken, getWebSocketUpgradeHeaders } from "./auth";
 
 export type WSData = {
     userId: string;
@@ -79,13 +81,6 @@ type PublicRoomState = {
     } | null;
 };
 
-type RoomAccessContext = {
-    ownerId: string;
-    queueLocked: boolean;
-    role: RoomRoleName;
-    roomRole: RoomRole;
-};
-
 export class WsGateway {
     private activeSockets: Set<BunWS> = new Set();
     private connections: Map<string, BunWS> = new Map();
@@ -109,14 +104,15 @@ export class WsGateway {
     }
 
     async authenticateAndUpgrade(req: Request, server: any): Promise<boolean> {
-        const url = new URL(req.url);
-        const token = url.searchParams.get("token");
+        const protocolHeader = req.headers.get("sec-websocket-protocol");
+        const token = extractWebSocketToken(protocolHeader);
 
         if (!token) return false;
 
         try {
             const payload = await this.jwtService.verifyToken(token);
             const upgraded = server.upgrade(req, {
+                headers: getWebSocketUpgradeHeaders(protocolHeader),
                 data: {
                     userId: payload.userId,
                     username: payload.username,
@@ -262,11 +258,7 @@ export class WsGateway {
             return;
         }
 
-        const activeBan = await this.getActiveBan(payload.roomId, ws.data.userId);
-        if (activeBan) {
-            ws.send(createError("You are banned from this room", requestId));
-            return;
-        }
+        await getRoomAccessContext(ws.data.userId, payload.roomId);
 
         const previousRoomId = ws.data.roomId;
         const nextRoomId = payload.roomId;
@@ -360,7 +352,7 @@ export class WsGateway {
             return;
         }
 
-        const access = await this.requireRoomPermission(ws.data.userId, ws.data.roomId, "send_chat");
+        const access = await assertRoomPermission(ws.data.userId, ws.data.roomId, "send_chat");
         if (!access.roomRole.hasPermission("send_chat")) {
             ws.send(createError("You cannot chat in this room", requestId));
             return;
@@ -405,7 +397,7 @@ export class WsGateway {
         }
 
         const roomId = ws.data.roomId;
-        const access = await this.requireRoomPermission(ws.data.userId, roomId, "join_queue");
+        const access = await assertRoomPermission(ws.data.userId, roomId, "join_queue");
         const runtime = this.getRoomRuntime(roomId);
 
         if (access.queueLocked && !access.roomRole.hasPermission("bypass_queue_lock")) {
@@ -455,7 +447,7 @@ export class WsGateway {
             return;
         }
 
-        await this.requireRoomPermission(ws.data.userId, ws.data.roomId, "manage_queue");
+        await assertRoomPermission(ws.data.userId, ws.data.roomId, "manage_queue");
 
         if (!payload?.targetUserId || typeof payload.targetUserId !== "string") {
             ws.send(createError("targetUserId is required", requestId));
@@ -641,7 +633,7 @@ export class WsGateway {
             return;
         }
 
-        await this.requireRoomPermission(ws.data.userId, ws.data.roomId, "clear_chat");
+        await assertRoomPermission(ws.data.userId, ws.data.roomId, "clear_chat");
 
         await db.delete(chatMessagesTable).where(eq(chatMessagesTable.roomId, ws.data.roomId));
         await this.writeAuditLog(ws.data.roomId, ws.data.userId, "clear_chat", null, {});
@@ -887,26 +879,6 @@ export class WsGateway {
         return null;
     }
 
-    private async getRoomAccessContext(userId: string, roomId: string): Promise<RoomAccessContext> {
-        const room = await this.getRoomRecord(roomId);
-        const roles = await db
-            .select({ role: roomRolesTable.role })
-            .from(roomRolesTable)
-            .where(and(eq(roomRolesTable.userId, userId), eq(roomRolesTable.roomId, roomId)));
-
-        const role = normalizeRoomRoleName(roles[0]?.role, {
-            fallback: "user",
-            isRoomOwner: room.ownerId === userId,
-        });
-
-        return {
-            ownerId: room.ownerId,
-            queueLocked: room.queueLocked,
-            role,
-            roomRole: new RoomRole(userId, roomId, role),
-        };
-    }
-
     private async getRoomRecord(roomId: string) {
         const rooms = await db
             .select({
@@ -922,34 +894,6 @@ export class WsGateway {
         }
 
         return room;
-    }
-
-    private async requireRoomPermission(userId: string, roomId: string, permission: Permission) {
-        const access = await this.getRoomAccessContext(userId, roomId);
-        if (!access.roomRole.hasPermission(permission)) {
-            throw new Error(this.getPermissionErrorMessage(permission));
-        }
-
-        return access;
-    }
-
-    private getPermissionErrorMessage(permission: Permission) {
-        switch (permission) {
-            case "send_chat":
-                return "You cannot chat in this room";
-            case "join_queue":
-                return "You cannot join the DJ queue in this room";
-            case "mute_user":
-                return "You cannot mute users in this room";
-            case "kick_user":
-                return "You cannot kick users in this room";
-            case "ban_user":
-                return "You cannot ban users in this room";
-            case "clear_chat":
-                return "You cannot clear the room chat";
-            default:
-                return "You do not have permission for this action";
-        }
     }
 
     private async requireModerationTarget(
@@ -970,7 +914,7 @@ export class WsGateway {
             throw new Error("Target user is not currently in the room");
         }
 
-        const actorAccess = await this.requireRoomPermission(actorUserId, roomId, permission);
+        const actorAccess = await assertRoomPermission(actorUserId, roomId, permission);
         const targetProfile = await this.getUserPresenceProfile(targetUserId, roomId);
 
         if (!RoomRole.canManage(actorAccess.role, targetProfile.role)) {
@@ -993,25 +937,6 @@ export class WsGateway {
                     eq(mutesTable.roomId, roomId),
                     eq(mutesTable.userId, userId),
                     gt(mutesTable.expiresAt, now)
-                )
-            );
-
-        return records[0] ?? null;
-    }
-
-    private async getActiveBan(roomId: string, userId: string) {
-        const now = new Date();
-        const records = await db
-            .select({
-                id: bansTable.id,
-                expiresAt: bansTable.expiresAt,
-            })
-            .from(bansTable)
-            .where(
-                and(
-                    eq(bansTable.roomId, roomId),
-                    eq(bansTable.userId, userId),
-                    or(isNull(bansTable.expiresAt), gt(bansTable.expiresAt, now))
                 )
             );
 

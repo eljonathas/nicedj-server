@@ -1,4 +1,4 @@
-import { Context } from "hono";
+import type { Context } from "hono";
 import { and, eq } from "drizzle-orm";
 import { STARTER_COINS } from "../../../application/services/ProgressionService";
 import { AvatarCatalogService, type AvatarCatalogItem } from "../../../infra/catalog/AvatarCatalogService";
@@ -13,6 +13,12 @@ import {
 import { resolveUserAvatar } from "../../shared/avatarPresenter";
 
 type WalletRow = typeof walletsTable.$inferSelect;
+
+class PurchaseError extends Error {
+    constructor(message: string, public readonly status: 400 | 409 | 500) {
+        super(message);
+    }
+}
 
 export class EconomyController {
     private avatarCatalog = new AvatarCatalogService();
@@ -90,51 +96,98 @@ export class EconomyController {
             return c.json({ error: `Level ${item.unlockLevel} required` }, 403);
         }
 
-        const wallet = await this.ensureWallet(userId);
-        const coins = item.currency === "coins" ? wallet.balance : wallet.balance;
-        const diamonds = item.currency === "diamonds" ? wallet.diamonds : wallet.diamonds;
-        const hasBalance = item.currency === "diamonds"
-            ? wallet.diamonds >= item.price
-            : wallet.balance >= item.price;
+        try {
+            const wallet = await db.transaction(async (tx) => {
+                await tx.insert(walletsTable).values({
+                    userId,
+                    balance: STARTER_COINS,
+                    diamonds: 0,
+                    updatedAt: new Date(),
+                }).onConflictDoNothing();
 
-        if (!hasBalance) {
-            return c.json({ error: `Insufficient ${item.currency}` }, 400);
+                const lockedWallet = await tx
+                    .select()
+                    .from(walletsTable)
+                    .where(eq(walletsTable.userId, userId))
+                    .for("update");
+
+                const wallet = lockedWallet[0];
+                if (!wallet) {
+                    throw new PurchaseError("Wallet not found", 500);
+                }
+
+                const existingTx = await tx
+                    .select({ id: transactionsTable.id })
+                    .from(transactionsTable)
+                    .where(eq(transactionsTable.idempotencyKey, idempotencyKey));
+
+                if (existingTx[0]) {
+                    throw new PurchaseError("Transaction already processed", 409);
+                }
+
+                const ownedInventory = await tx
+                    .select({ id: inventoryTable.id })
+                    .from(inventoryTable)
+                    .where(and(eq(inventoryTable.userId, userId), eq(inventoryTable.storeItemId, item.id)));
+
+                if (ownedInventory[0]) {
+                    throw new PurchaseError("Avatar already owned", 409);
+                }
+
+                const hasBalance = item.currency === "diamonds"
+                    ? wallet.diamonds >= item.price
+                    : wallet.balance >= item.price;
+
+                if (!hasBalance) {
+                    throw new PurchaseError(`Insufficient ${item.currency}`, 400);
+                }
+
+                const nextWallet = {
+                    coins: item.currency === "coins" ? wallet.balance - item.price : wallet.balance,
+                    diamonds: item.currency === "diamonds" ? wallet.diamonds - item.price : wallet.diamonds,
+                };
+
+                await tx
+                    .update(walletsTable)
+                    .set({
+                        balance: nextWallet.coins,
+                        diamonds: nextWallet.diamonds,
+                        updatedAt: new Date(),
+                    })
+                    .where(eq(walletsTable.userId, userId));
+
+                await tx.insert(inventoryTable).values({
+                    id: crypto.randomUUID(),
+                    userId,
+                    storeItemId: item.id,
+                });
+
+                await tx.insert(transactionsTable).values({
+                    id: crypto.randomUUID(),
+                    idempotencyKey,
+                    userId,
+                    type: "purchase",
+                    amount: -item.price,
+                    storeItemId: item.id,
+                    description: `Purchased ${item.name}`,
+                });
+
+                return nextWallet;
+            });
+
+            return c.json({
+                success: true,
+                purchasedItemId: item.id,
+                wallet,
+                inventory: await this.buildInventoryState(userId),
+            });
+        } catch (error) {
+            if (error instanceof PurchaseError) {
+                return c.json({ error: error.message }, error.status);
+            }
+
+            return c.json({ error: "Internal server error" }, 500);
         }
-
-        await db
-            .update(walletsTable)
-            .set({
-                balance: item.currency === "coins" ? wallet.balance - item.price : wallet.balance,
-                diamonds: item.currency === "diamonds" ? wallet.diamonds - item.price : wallet.diamonds,
-                updatedAt: new Date(),
-            })
-            .where(eq(walletsTable.userId, userId));
-
-        await db.insert(inventoryTable).values({
-            id: crypto.randomUUID(),
-            userId,
-            storeItemId: item.id,
-        });
-
-        await db.insert(transactionsTable).values({
-            id: crypto.randomUUID(),
-            idempotencyKey,
-            userId,
-            type: "purchase",
-            amount: -item.price,
-            storeItemId: item.id,
-            description: `Purchased ${item.name}`,
-        });
-
-        return c.json({
-            success: true,
-            purchasedItemId: item.id,
-            wallet: {
-                coins: item.currency === "coins" ? coins - item.price : coins,
-                diamonds: item.currency === "diamonds" ? diamonds - item.price : diamonds,
-            },
-            inventory: await this.buildInventoryState(userId),
-        });
     }
 
     async equip(c: Context) {
@@ -228,15 +281,6 @@ export class EconomyController {
     }
 
     private async ensureWallet(userId: string): Promise<WalletRow> {
-        const wallets = await db
-            .select()
-            .from(walletsTable)
-            .where(eq(walletsTable.userId, userId));
-
-        if (wallets[0]) {
-            return wallets[0];
-        }
-
         const wallet: WalletRow = {
             userId,
             balance: STARTER_COINS,
@@ -244,8 +288,14 @@ export class EconomyController {
             updatedAt: new Date(),
         };
 
-        await db.insert(walletsTable).values(wallet);
-        return wallet;
+        await db.insert(walletsTable).values(wallet).onConflictDoNothing();
+
+        const wallets = await db
+            .select()
+            .from(walletsTable)
+            .where(eq(walletsTable.userId, userId));
+
+        return wallets[0] ?? wallet;
     }
 
     private async ensureStoreItemsSynced() {

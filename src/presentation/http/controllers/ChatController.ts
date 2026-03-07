@@ -1,16 +1,28 @@
-import { Context } from "hono";
+import type { Context } from "hono";
 import { db } from "../../../infra/db";
 import { chatMessagesTable, roomRolesTable, roomsTable, usersTable } from "../../../infra/db/schema";
 import { eq, and, desc } from "drizzle-orm";
 import { normalizePlatformRoleName } from "../../../domain/entities/PlatformRole";
 import { normalizeRoomRoleName } from "../../../domain/entities/RoomRole";
 import { presentUserAvatarList } from "../../shared/avatarPresenter";
+import { RoomAccessError, assertRoomPermission, getRoomAccessContext } from "../../shared/roomAccess";
 
 export class ChatController {
     async getMessages(c: Context) {
-        const roomId = c.req.param("roomId");
-        const limit = Number(c.req.query("limit")) || 50;
-        const offset = Number(c.req.query("offset")) || 0;
+        const userId = c.get("userId") as string;
+        const roomId = c.req.param("roomId") || "";
+        const limit = Math.min(100, Math.max(1, Number(c.req.query("limit")) || 50));
+        const offset = Math.max(0, Number(c.req.query("offset")) || 0);
+
+        try {
+            await getRoomAccessContext(userId, roomId);
+        } catch (error) {
+            if (error instanceof RoomAccessError) {
+                return c.json({ error: error.message }, error.status);
+            }
+            return c.json({ error: "Internal server error" }, 500);
+        }
+
         const room = await db
             .select({ ownerId: roomsTable.ownerId })
             .from(roomsTable)
@@ -57,17 +69,54 @@ export class ChatController {
     }
 
     async deleteMessage(c: Context) {
-        const messageId = c.req.param("messageId");
+        const actorId = c.get("userId") as string;
+        const roomId = c.req.param("roomId") || "";
+        const messageId = c.req.param("messageId") || "";
+        const message = await db
+            .select({
+                id: chatMessagesTable.id,
+                roomId: chatMessagesTable.roomId,
+                userId: chatMessagesTable.userId,
+            })
+            .from(chatMessagesTable)
+            .where(and(eq(chatMessagesTable.id, messageId), eq(chatMessagesTable.roomId, roomId)));
+
+        if (!message[0]) {
+            return c.json({ error: "Message not found" }, 404);
+        }
+
+        try {
+            await getRoomAccessContext(actorId, roomId);
+
+            if (message[0].userId !== actorId) {
+                await assertRoomPermission(actorId, roomId, "clear_chat");
+            }
+        } catch (error) {
+            if (error instanceof RoomAccessError) {
+                return c.json({ error: error.message }, error.status);
+            }
+            return c.json({ error: "Internal server error" }, 500);
+        }
 
         await db
             .delete(chatMessagesTable)
-            .where(eq(chatMessagesTable.id, messageId));
+            .where(and(eq(chatMessagesTable.id, messageId), eq(chatMessagesTable.roomId, roomId)));
 
         return c.json({ success: true });
     }
 
     async clearChat(c: Context) {
-        const roomId = c.req.param("roomId");
+        const actorId = c.get("userId") as string;
+        const roomId = c.req.param("roomId") || "";
+
+        try {
+            await assertRoomPermission(actorId, roomId, "clear_chat");
+        } catch (error) {
+            if (error instanceof RoomAccessError) {
+                return c.json({ error: error.message }, error.status);
+            }
+            return c.json({ error: "Internal server error" }, 500);
+        }
 
         await db
             .delete(chatMessagesTable)

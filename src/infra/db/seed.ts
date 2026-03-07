@@ -8,6 +8,10 @@ import {
 } from "./schema";
 
 async function seed() {
+    if (process.env.NODE_ENV === "production") {
+        throw new Error("Demo seed is disabled in production");
+    }
+
     console.log("🌱 Seeding database...");
 
     // Admin user (password: admin123)
