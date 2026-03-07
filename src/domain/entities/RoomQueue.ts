@@ -49,7 +49,7 @@ export class RoomQueue {
 
     public peekCurrentDj(): string | null {
         if (this.djIds.length === 0) return null;
-        return this.djIds[0];
+        return this.djIds[0] ?? null;
     }
 
     public moveUser(userId: string, newPosition: number): void {

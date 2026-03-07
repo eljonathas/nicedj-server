@@ -26,7 +26,7 @@ describe("Playlist Entity", () => {
         playlist.rotateTrack();
 
         expect(playlist.getNextTrack()?.id).toBe(track2.id); // Track 2 is now first
-        expect(playlist.tracks[1].id).toBe(track1.id); // Track 1 went to bottom
+        expect(playlist.tracks[1]?.id).toBe(track1.id); // Track 1 went to bottom
     });
 
     it("should throw error if name is empty", () => {

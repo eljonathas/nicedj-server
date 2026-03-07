@@ -1,5 +1,5 @@
-import { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
-import { IUserRepository } from "../../../domain/repositories/IUserRepository";
+import type { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
+import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { NotFoundError } from "../../errors/ApplicationError";
 
 export interface JoinRoomRequest {
@@ -10,8 +10,8 @@ export interface JoinRoomRequest {
 export class JoinRoomUseCase {
     constructor(
         private roomRepository: IRoomRepository,
-        private userRepository: IUserRepository
-    ) { }
+        private userRepository: IUserRepository,
+    ) {}
 
     async execute(request: JoinRoomRequest): Promise<void> {
         const user = await this.userRepository.findById(request.userId);

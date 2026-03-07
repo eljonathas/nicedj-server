@@ -1,9 +1,10 @@
 import type { Context } from "hono";
+import { ApplicationError } from "../../../application/errors/ApplicationError";
+import { MediaSearchService } from "../../../application/services/MediaSearchService";
 import { InvalidDomainError } from "../../../domain/errors/InvalidDomainError";
-import { MediaResolverService } from "../../../infra/media/MediaResolverService";
 
 export class MediaController {
-  private mediaResolver = new MediaResolverService();
+  constructor(private readonly mediaSearchService: MediaSearchService) { }
 
   async search(c: Context) {
     const source = (c.req.query("source") || "youtube").toLowerCase();
@@ -11,14 +12,7 @@ export class MediaController {
     const limit = Number(c.req.query("limit") || 8);
 
     try {
-      if (source !== "youtube") {
-        return c.json(
-          { error: "Only YouTube search is currently supported" },
-          400,
-        );
-      }
-
-      const tracks = await this.mediaResolver.searchYouTube(query, limit);
+      const tracks = await this.mediaSearchService.search(source, query, limit);
 
       return c.json(
         tracks.map((track) => ({
@@ -30,6 +24,10 @@ export class MediaController {
         })),
       );
     } catch (error: any) {
+      if (error instanceof ApplicationError) {
+        return c.json({ error: error.message }, 400);
+      }
+
       if (error instanceof InvalidDomainError) {
         const status = this.getMediaErrorStatus(error);
         return c.json({ error: error.message }, status);

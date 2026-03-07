@@ -18,3 +18,10 @@ export class ConflictError extends ApplicationError {
         this.name = "ConflictError";
     }
 }
+
+export class ForbiddenError extends ApplicationError {
+    constructor(message: string) {
+        super(message);
+        this.name = "ForbiddenError";
+    }
+}

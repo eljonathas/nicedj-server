@@ -1,7 +1,10 @@
-import { IUserRepository } from "../../../domain/repositories/IUserRepository";
+import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { JwtService } from "../../../infra/auth/JwtService";
 import { ApplicationError, NotFoundError } from "../../errors/ApplicationError";
-import { normalizePlatformRoleName, type PlatformRoleName } from "../../../domain/entities/PlatformRole";
+import {
+    normalizePlatformRoleName,
+    type PlatformRoleName,
+} from "../../../domain/entities/PlatformRole";
 
 export interface LoginRequest {
     email: string;
@@ -25,8 +28,8 @@ export interface LoginResponse {
 export class LoginUseCase {
     constructor(
         private userRepository: IUserRepository,
-        private jwtService: JwtService
-    ) { }
+        private jwtService: JwtService,
+    ) {}
 
     async execute(request: LoginRequest): Promise<LoginResponse> {
         const user = await this.userRepository.findByEmail(request.email);
@@ -40,7 +43,10 @@ export class LoginUseCase {
         }
 
         const [accessToken, refreshToken] = await Promise.all([
-            this.jwtService.signAccessToken({ userId: user.id, username: user.username }),
+            this.jwtService.signAccessToken({
+                userId: user.id,
+                username: user.username,
+            }),
             this.jwtService.signRefreshToken({ userId: user.id }),
         ]);
 

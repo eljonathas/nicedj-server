@@ -1,4 +1,4 @@
-import { IUserRepository } from "../../../domain/repositories/IUserRepository";
+import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { User } from "../../../domain/entities/User";
 import { ConflictError } from "../../errors/ApplicationError";
 
@@ -19,15 +19,19 @@ export interface RegisterUserResponse {
 }
 
 export class RegisterUserUseCase {
-    constructor(private userRepository: IUserRepository) { }
+    constructor(private userRepository: IUserRepository) {}
 
     async execute(request: RegisterUserRequest): Promise<RegisterUserResponse> {
-        const existingEmail = await this.userRepository.findByEmail(request.email);
+        const existingEmail = await this.userRepository.findByEmail(
+            request.email,
+        );
         if (existingEmail) {
             throw new ConflictError("Email already in use");
         }
 
-        const existingUsername = await this.userRepository.findByUsername(request.username);
+        const existingUsername = await this.userRepository.findByUsername(
+            request.username,
+        );
         if (existingUsername) {
             throw new ConflictError("Username already in use");
         }

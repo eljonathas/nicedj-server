@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, mock } from "bun:test";
 import { User } from "../../domain/entities/User";
 import { type IUserRepository } from "../../domain/repositories/IUserRepository";
-import { ProgressionService, type ProgressionWalletGateway } from "./ProgressionService";
+import {
+    ProgressionService,
+    type ProgressionWalletGateway,
+} from "./ProgressionService";
 
 describe("ProgressionService", () => {
     let repository: IUserRepository;
@@ -21,7 +24,7 @@ describe("ProgressionService", () => {
             findById: mock(async () => savedUser),
             findByEmail: mock(async () => null),
             findByUsername: mock(async () => null),
-            save: mock(async () => { }),
+            save: mock(async () => {}),
             update: mock(async (user: User) => {
                 savedUser = user;
             }),
@@ -41,7 +44,10 @@ describe("ProgressionService", () => {
     });
 
     it("should award xp and keep the new total", async () => {
-        const update = await service.awardXp(savedUser.id, "playlist_track_added");
+        const update = await service.awardXp(
+            savedUser.id,
+            "playlist_track_added",
+        );
 
         expect(update).not.toBeNull();
         expect(update?.xpGained).toBe(8);

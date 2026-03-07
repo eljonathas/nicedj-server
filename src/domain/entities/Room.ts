@@ -60,6 +60,8 @@ export class Room {
     get capacity() { return this.props.capacity; }
     get isPrivate() { return this.props.isPrivate; }
     get activeUsersCount() { return this.props.userIds.size; }
+    get createdAt() { return this.props.createdAt; }
+    get updatedAt() { return this.props.updatedAt; }
 
     public joinUser(userId: string): void {
         if (this.props.userIds.has(userId)) {

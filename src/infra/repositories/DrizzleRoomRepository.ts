@@ -1,14 +1,14 @@
-import { IRoomRepository } from "../../domain/repositories/IRoomRepository";
+import type { IRoomRepository } from "../../domain/repositories/IRoomRepository";
 import { Room } from "../../domain/entities/Room";
 import { db } from "../db";
-import { roomsTable, usersTable } from "../db/schema";
-import { eq, inArray } from "drizzle-orm";
+import { roomsTable } from "../db/schema";
+import { eq } from "drizzle-orm";
 
 export class DrizzleRoomRepository implements IRoomRepository {
     async findById(id: string): Promise<Room | null> {
         const records = await db.select().from(roomsTable).where(eq(roomsTable.id, id));
         if (records.length === 0) return null;
-        const rec = records[0];
+        const rec = records[0]!;
 
         return new Room({
             id: rec.id,
@@ -27,7 +27,7 @@ export class DrizzleRoomRepository implements IRoomRepository {
     async findBySlug(slug: string): Promise<Room | null> {
         const records = await db.select().from(roomsTable).where(eq(roomsTable.slug, slug));
         if (records.length === 0) return null;
-        const rec = records[0];
+        const rec = records[0]!;
 
         return new Room({
             id: rec.id,

@@ -1,5 +1,5 @@
 import { XpCooldownTracker } from "../../domain/services/XpCooldownTracker";
-import { IUserRepository } from "../../domain/repositories/IUserRepository";
+import type { IUserRepository } from "../../domain/repositories/IUserRepository";
 import { db } from "../../infra/db";
 import { transactionsTable, walletsTable } from "../../infra/db/schema";
 import { eq } from "drizzle-orm";
@@ -56,7 +56,7 @@ export interface ProgressionWalletGateway {
             coinsGained: number;
             levelUpCoinsGained: number;
             level: number;
-        }
+        },
     ): Promise<WalletSnapshot>;
 }
 
@@ -68,7 +68,7 @@ class DbProgressionWalletGateway implements ProgressionWalletGateway {
             coinsGained: number;
             levelUpCoinsGained: number;
             level: number;
-        }
+        },
     ): Promise<WalletSnapshot> {
         const wallet = await this.ensureWallet(userId);
         const coins = wallet.balance + payload.coinsGained;
@@ -89,7 +89,7 @@ class DbProgressionWalletGateway implements ProgressionWalletGateway {
                     payload.action,
                     payload.coinsGained - payload.levelUpCoinsGained,
                     payload.levelUpCoinsGained,
-                    payload.level
+                    payload.level,
                 ),
             });
         }
@@ -125,7 +125,7 @@ class DbProgressionWalletGateway implements ProgressionWalletGateway {
         action: ProgressionAction,
         baseCoinsGained: number,
         levelUpCoinsGained: number,
-        level: number
+        level: number,
     ) {
         if (levelUpCoinsGained > 0 && baseCoinsGained > 0) {
             return `Reward for ${action} + level ${level} bonus`;
@@ -144,13 +144,13 @@ export class ProgressionService {
 
     constructor(
         private userRepository: IUserRepository,
-        private walletGateway: ProgressionWalletGateway = new DbProgressionWalletGateway()
-    ) { }
+        private walletGateway: ProgressionWalletGateway = new DbProgressionWalletGateway(),
+    ) {}
 
     async awardXp(
         userId: string,
         action: ProgressionAction,
-        options: AwardXpOptions = {}
+        options: AwardXpOptions = {},
     ): Promise<ProgressionUpdate | null> {
         const xpGained = XP_REWARDS[action];
         if (!xpGained) {
@@ -164,8 +164,12 @@ export class ProgressionService {
             return null;
         }
 
-        const trackerKey = options.uniqueKey ? `${userId}:${options.uniqueKey}` : null;
-        const tracker = trackerKey ? this.getCooldownTracker(options.cooldownMs ?? 600000) : null;
+        const trackerKey = options.uniqueKey
+            ? `${userId}:${options.uniqueKey}`
+            : null;
+        const tracker = trackerKey
+            ? this.getCooldownTracker(options.cooldownMs ?? 600000)
+            : null;
 
         if (tracker && trackerKey && !tracker.canGainXp(trackerKey)) {
             return null;
@@ -173,7 +177,10 @@ export class ProgressionService {
 
         const previousLevel = user.level;
         user.addXp(xpGained);
-        const levelUpCoinsGained = this.getLevelUpBonus(previousLevel, user.level);
+        const levelUpCoinsGained = this.getLevelUpBonus(
+            previousLevel,
+            user.level,
+        );
         await this.userRepository.update(user);
 
         const coinsGained = baseCoinsGained + levelUpCoinsGained;
@@ -221,7 +228,9 @@ export class ProgressionService {
 
         let total = 0;
         for (let level = previousLevel + 1; level <= nextLevel; level += 1) {
-            total += LEVEL_UP_BONUS_BASE + Math.max(0, level - 2) * LEVEL_UP_BONUS_STEP;
+            total +=
+                LEVEL_UP_BONUS_BASE +
+                Math.max(0, level - 2) * LEVEL_UP_BONUS_STEP;
         }
 
         return total;

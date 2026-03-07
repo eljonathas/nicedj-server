@@ -1,4 +1,4 @@
-import { IUserRepository } from "../../domain/repositories/IUserRepository";
+import type { IUserRepository } from "../../domain/repositories/IUserRepository";
 import { DEFAULT_AVATAR_ID, User } from "../../domain/entities/User";
 import { db } from "../db";
 import { usersTable } from "../db/schema";

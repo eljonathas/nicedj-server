@@ -1,5 +1,27 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { EconomyService } from '../../application/services/EconomyService';
+import { MediaSearchService } from '../../application/services/MediaSearchService';
+import { PlaylistService } from '../../application/services/PlaylistService';
+import { ProgressionService } from '../../application/services/ProgressionService';
+import { RoomAccessService } from '../../application/services/RoomAccessService';
+import { RoomService } from '../../application/services/RoomService';
+import { SocialService } from '../../application/services/SocialService';
+import { UserProfileService } from '../../application/services/UserProfileService';
+import { GetCurrentUserUseCase } from '../../application/use-cases/auth/GetCurrentUserUseCase';
+import { LoginUseCase } from '../../application/use-cases/auth/LoginUseCase';
+import { RegisterUserUseCase } from '../../application/use-cases/auth/RegisterUserUseCase';
+import { SendChatMessageUseCase } from '../../application/use-cases/chat/SendChatMessageUseCase';
+import { CreateRoomUseCase } from '../../application/use-cases/rooms/CreateRoomUseCase';
+import { JoinRoomUseCase } from '../../application/use-cases/rooms/JoinRoomUseCase';
+import { JwtService } from '../../infra/auth/JwtService';
+import { AvatarCatalogService } from '../../infra/catalog/AvatarCatalogService';
+import { MediaResolverService } from '../../infra/media/MediaResolverService';
+import { DrizzleChatRepository } from '../../infra/repositories/DrizzleChatRepository';
+import { DrizzleEconomyRepository } from '../../infra/repositories/DrizzleEconomyRepository';
+import { DrizzlePlaylistRepository } from '../../infra/repositories/DrizzlePlaylistRepository';
+import { DrizzleRoomAccessRepository } from '../../infra/repositories/DrizzleRoomAccessRepository';
+import { DrizzleRoomQueryRepository } from '../../infra/repositories/DrizzleRoomQueryRepository';
 import { AuthController } from './controllers/AuthController';
 import { RoomController } from './controllers/RoomController';
 import { PlaylistController } from './controllers/PlaylistController';
@@ -10,28 +32,61 @@ import { UserController } from './controllers/UserController';
 import { ChatController } from './controllers/ChatController';
 import { authMiddleware } from './middleware/authMiddleware';
 import { WsGateway } from '../ws/WsGateway';
-import { SendChatMessageUseCase } from '../../application/use-cases/chat/SendChatMessageUseCase';
 import { DrizzleRoomRepository } from '../../infra/repositories/DrizzleRoomRepository';
+import { DrizzleSocialRepository } from '../../infra/repositories/DrizzleSocialRepository';
 import { DrizzleUserRepository } from '../../infra/repositories/DrizzleUserRepository';
+import { DrizzleUserProfileRepository } from '../../infra/repositories/DrizzleUserProfileRepository';
+import { ChatService } from '../../application/services/ChatService';
 import type { WSData } from '../ws/WsGateway';
 
 const app = new Hono();
 
 app.use('*', cors());
 
-const authController = new AuthController();
-const playlistController = new PlaylistController();
-const mediaController = new MediaController();
-const economyController = new EconomyController();
-const socialController = new SocialController();
-const userController = new UserController();
-const chatController = new ChatController();
-
 const roomRepository = new DrizzleRoomRepository();
 const userRepository = new DrizzleUserRepository();
+const roomQueryRepository = new DrizzleRoomQueryRepository();
+const roomAccessRepository = new DrizzleRoomAccessRepository();
+const chatRepository = new DrizzleChatRepository();
+const socialRepository = new DrizzleSocialRepository();
+const userProfileRepository = new DrizzleUserProfileRepository();
+const playlistRepository = new DrizzlePlaylistRepository();
+const economyRepository = new DrizzleEconomyRepository();
+const jwtService = new JwtService();
+const mediaResolver = new MediaResolverService();
+const avatarCatalog = new AvatarCatalogService();
+const progressionService = new ProgressionService(userRepository);
+const registerUserUseCase = new RegisterUserUseCase(userRepository);
+const loginUseCase = new LoginUseCase(userRepository, jwtService);
+const getCurrentUserUseCase = new GetCurrentUserUseCase(userRepository);
+const createRoomUseCase = new CreateRoomUseCase(roomRepository, userRepository);
+const joinRoomUseCase = new JoinRoomUseCase(roomRepository, userRepository);
+const roomAccessService = new RoomAccessService(roomAccessRepository);
+const roomService = new RoomService(
+    roomQueryRepository,
+    roomAccessService,
+    roomAccessRepository,
+    createRoomUseCase,
+    joinRoomUseCase
+);
 const sendChatUseCase = new SendChatMessageUseCase(roomRepository, userRepository);
 const wsGateway = new WsGateway(sendChatUseCase);
-const roomController = new RoomController(wsGateway);
+const authController = new AuthController(
+    registerUserUseCase,
+    loginUseCase,
+    getCurrentUserUseCase
+);
+const playlistController = new PlaylistController(
+    new PlaylistService(playlistRepository, mediaResolver, progressionService)
+);
+const mediaController = new MediaController(new MediaSearchService(mediaResolver));
+const economyController = new EconomyController(
+    new EconomyService(economyRepository, avatarCatalog)
+);
+const socialController = new SocialController(new SocialService(socialRepository));
+const userController = new UserController(new UserProfileService(userProfileRepository));
+const chatController = new ChatController(new ChatService(chatRepository, roomAccessService));
+const roomController = new RoomController(roomService, wsGateway);
 
 // Public routes
 app.post('/api/auth/register', (c) => authController.register(c));

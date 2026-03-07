@@ -40,7 +40,7 @@ export class Playlist {
 
     public getNextTrack(): Track | null {
         if (this.props.tracks.length === 0) return null;
-        return this.props.tracks[0];
+        return this.props.tracks[0] ?? null;
     }
 
     // Mimics Plug.dj cyclical behavior where played track goes to bottom of active playlist

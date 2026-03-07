@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, mock } from "bun:test";
 import { RegisterUserUseCase } from "./RegisterUserUseCase";
-import { IUserRepository } from "../../../domain/repositories/IUserRepository";
+import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { User } from "../../../domain/entities/User";
 import { ConflictError } from "../../errors/ApplicationError";
 
@@ -13,8 +13,8 @@ describe("RegisterUserUseCase", () => {
             findById: mock(async () => null),
             findByEmail: mock(async () => null),
             findByUsername: mock(async () => null),
-            save: mock(async () => { }),
-            update: mock(async () => { }),
+            save: mock(async () => {}),
+            update: mock(async () => {}),
         } as unknown as IUserRepository;
 
         useCase = new RegisterUserUseCase(mockUserRepository);
@@ -36,26 +36,40 @@ describe("RegisterUserUseCase", () => {
     });
 
     it("should throw ConflictError if email is already in use", async () => {
-        const existing = await User.create({ username: "other_dj", email: "existing@test.com", password: "secret123" });
-        (mockUserRepository.findByEmail as any).mockResolvedValueOnce(existing);
-
-        await expect(useCase.execute({
-            username: "new_dj",
+        const existing = await User.create({
+            username: "other_dj",
             email: "existing@test.com",
             password: "secret123",
-        })).rejects.toThrow(ConflictError);
+        });
+        (mockUserRepository.findByEmail as any).mockResolvedValueOnce(existing);
+
+        await expect(
+            useCase.execute({
+                username: "new_dj",
+                email: "existing@test.com",
+                password: "secret123",
+            }),
+        ).rejects.toThrow(ConflictError);
         expect((mockUserRepository.save as any).mock.calls.length).toBe(0);
     });
 
     it("should throw ConflictError if username is already in use", async () => {
-        const existing = await User.create({ username: "existing_dj", email: "other@test.com", password: "secret123" });
-        (mockUserRepository.findByUsername as any).mockResolvedValueOnce(existing);
-
-        await expect(useCase.execute({
+        const existing = await User.create({
             username: "existing_dj",
-            email: "newdj@test.com",
+            email: "other@test.com",
             password: "secret123",
-        })).rejects.toThrow(ConflictError);
+        });
+        (mockUserRepository.findByUsername as any).mockResolvedValueOnce(
+            existing,
+        );
+
+        await expect(
+            useCase.execute({
+                username: "existing_dj",
+                email: "newdj@test.com",
+                password: "secret123",
+            }),
+        ).rejects.toThrow(ConflictError);
         expect((mockUserRepository.save as any).mock.calls.length).toBe(0);
     });
 });

@@ -73,6 +73,7 @@ describe("User Entity", () => {
             email: "old@domain.com",
             passwordHash: "$2b$10$fakehashvalue",
             avatar: "avatar.png",
+            platformRole: null,
             level: 5,
             xp: 450,
             createdAt: existingDate,

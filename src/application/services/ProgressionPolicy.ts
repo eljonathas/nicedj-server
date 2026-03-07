@@ -28,7 +28,10 @@ export function getPlaylistTrackXpOptions(media: MediaIdentity) {
     };
 }
 
-export function getVoteXpOptions(media: PlaybackIdentity, voteType: Extract<VoteType, "woot" | "grab">) {
+export function getVoteXpOptions(
+    media: PlaybackIdentity,
+    voteType: Extract<VoteType, "woot" | "grab">,
+) {
     return {
         uniqueKey: getMediaKey(`vote:${voteType}`, media),
         cooldownMs: Math.max(media.durationMs, DJ_MIN_PLAYED_MS),
@@ -42,14 +45,20 @@ export function getDjPlaybackXpOptions(media: MediaIdentity) {
     };
 }
 
-export function isDjPlaybackEligibleForXp(playback: PlaybackIdentity, playedMs: number) {
+export function isDjPlaybackEligibleForXp(
+    playback: PlaybackIdentity,
+    playedMs: number,
+) {
     if (playback.durationMs < DJ_MIN_TRACK_DURATION_MS) {
         return false;
     }
 
     const requiredPlayedMs = Math.max(
         DJ_MIN_PLAYED_MS,
-        Math.min(Math.floor(playback.durationMs * DJ_REQUIRED_COMPLETION_RATIO), DJ_MAX_REQUIRED_PLAY_MS)
+        Math.min(
+            Math.floor(playback.durationMs * DJ_REQUIRED_COMPLETION_RATIO),
+            DJ_MAX_REQUIRED_PLAY_MS,
+        ),
     );
 
     return playedMs >= requiredPlayedMs;

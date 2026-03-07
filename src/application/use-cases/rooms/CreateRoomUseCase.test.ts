@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, mock } from "bun:test";
 import { CreateRoomUseCase } from "./CreateRoomUseCase";
-import { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
-import { IUserRepository } from "../../../domain/repositories/IUserRepository";
+import type { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
+import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { Room } from "../../../domain/entities/Room";
 import { User } from "../../../domain/entities/User";
 import { NotFoundError, ConflictError } from "../../errors/ApplicationError";
@@ -16,24 +16,28 @@ describe("CreateRoomUseCase", () => {
             findById: mock(async () => null),
             findBySlug: mock(async () => null),
             findAll: mock(async () => []),
-            save: mock(async () => { }),
-            update: mock(async () => { }),
-            delete: mock(async () => { }),
+            save: mock(async () => {}),
+            update: mock(async () => {}),
+            delete: mock(async () => {}),
         } as unknown as IRoomRepository;
 
         mockUserRepository = {
             findById: mock(async () => null),
             findByEmail: mock(async () => null),
             findByUsername: mock(async () => null),
-            save: mock(async () => { }),
-            update: mock(async () => { }),
+            save: mock(async () => {}),
+            update: mock(async () => {}),
         } as unknown as IUserRepository;
 
         useCase = new CreateRoomUseCase(mockRoomRepository, mockUserRepository);
     });
 
     it("should create a room successfully", async () => {
-        const defaultUser = await User.create({ username: "owner_dj", email: "owner@test.com", password: "secret123" });
+        const defaultUser = await User.create({
+            username: "owner_dj",
+            email: "owner@test.com",
+            password: "secret123",
+        });
         (mockUserRepository.findById as any).mockResolvedValueOnce(defaultUser);
 
         const request = {
@@ -66,7 +70,11 @@ describe("CreateRoomUseCase", () => {
     });
 
     it("should throw ConflictError if slug is already taken", async () => {
-        const defaultUser = await User.create({ username: "owner_dj", email: "owner@test.com", password: "secret123" });
+        const defaultUser = await User.create({
+            username: "owner_dj",
+            email: "owner@test.com",
+            password: "secret123",
+        });
         (mockUserRepository.findById as any).mockResolvedValueOnce(defaultUser);
 
         (mockRoomRepository.findBySlug as any).mockResolvedValueOnce(
@@ -76,7 +84,7 @@ describe("CreateRoomUseCase", () => {
                 description: "old room",
                 ownerId: "user-999",
                 capacity: 50,
-            })
+            }),
         );
 
         const request = {

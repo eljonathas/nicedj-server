@@ -1,5 +1,5 @@
-import { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
-import { IUserRepository } from "../../../domain/repositories/IUserRepository";
+import type { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
+import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { ChatMessage } from "../../../domain/entities/ChatMessage";
 import { NotFoundError, ApplicationError } from "../../errors/ApplicationError";
 
@@ -21,10 +21,12 @@ export interface SendChatMessageResponse {
 export class SendChatMessageUseCase {
     constructor(
         private roomRepository: IRoomRepository,
-        private userRepository: IUserRepository
-    ) { }
+        private userRepository: IUserRepository,
+    ) {}
 
-    async execute(request: SendChatMessageRequest): Promise<SendChatMessageResponse> {
+    async execute(
+        request: SendChatMessageRequest,
+    ): Promise<SendChatMessageResponse> {
         const user = await this.userRepository.findById(request.userId);
         if (!user) {
             throw new NotFoundError("User not found");
@@ -36,7 +38,9 @@ export class SendChatMessageUseCase {
         }
 
         if (!request.skipMembershipCheck && !room.hasUser(user.id)) {
-            throw new ApplicationError("User must join the room before sending a message");
+            throw new ApplicationError(
+                "User must join the room before sending a message",
+            );
         }
 
         const message = ChatMessage.create({

@@ -1,25 +1,18 @@
 import type { Context } from 'hono';
-import { RegisterUserUseCase } from '../../../application/use-cases/auth/RegisterUserUseCase';
-import { LoginUseCase } from '../../../application/use-cases/auth/LoginUseCase';
-import { DrizzleUserRepository } from '../../../infra/repositories/DrizzleUserRepository';
-import { JwtService } from '../../../infra/auth/JwtService';
 import { ApplicationError } from '../../../application/errors/ApplicationError';
+import { normalizePlatformRoleName } from '../../../domain/entities/PlatformRole';
 import { InvalidDomainError } from '../../../domain/errors/InvalidDomainError';
 import { presentUserAvatar } from '../../shared/avatarPresenter';
-import { normalizePlatformRoleName } from '../../../domain/entities/PlatformRole';
+import { RegisterUserUseCase } from '../../../application/use-cases/auth/RegisterUserUseCase';
+import { LoginUseCase } from '../../../application/use-cases/auth/LoginUseCase';
+import { GetCurrentUserUseCase } from '../../../application/use-cases/auth/GetCurrentUserUseCase';
 
 export class AuthController {
-    private registerUserUseCase: RegisterUserUseCase;
-    private loginUseCase: LoginUseCase;
-    private userRepository: DrizzleUserRepository;
-
-    constructor() {
-        const userRepository = new DrizzleUserRepository();
-        const jwtService = new JwtService();
-        this.userRepository = userRepository;
-        this.registerUserUseCase = new RegisterUserUseCase(userRepository);
-        this.loginUseCase = new LoginUseCase(userRepository, jwtService);
-    }
+    constructor(
+        private readonly registerUserUseCase: RegisterUserUseCase,
+        private readonly loginUseCase: LoginUseCase,
+        private readonly getCurrentUserUseCase: GetCurrentUserUseCase
+    ) { }
 
     async register(c: Context) {
         try {
@@ -60,21 +53,25 @@ export class AuthController {
     }
 
     async me(c: Context) {
-        const userId = c.get("userId");
-        const user = await this.userRepository.findById(userId);
+        try {
+            const userId = c.get("userId");
+            const user = await this.getCurrentUserUseCase.execute(userId);
 
-        if (!user) {
-            return c.json({ error: "User not found" }, 404);
+            return c.json({
+                userId: user.userId,
+                username: user.username,
+                email: user.email,
+                ...(await presentUserAvatar({ avatar: user.avatar })),
+                platformRole: normalizePlatformRoleName(user.platformRole),
+                level: user.level,
+                xp: user.xp,
+            });
+        } catch (error: any) {
+            if (error instanceof ApplicationError || error instanceof InvalidDomainError) {
+                return c.json({ error: error.message }, 404);
+            }
+
+            return c.json({ error: "Internal server error" }, 500);
         }
-
-        return c.json({
-            userId: user.id,
-            username: user.username,
-            email: user.email,
-            ...(await presentUserAvatar({ avatar: user.avatar })),
-            platformRole: normalizePlatformRoleName(user.platformRole),
-            level: user.level,
-            xp: user.xp,
-        });
     }
 }

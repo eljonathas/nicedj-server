@@ -1,5 +1,5 @@
-import { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
-import { IUserRepository } from "../../../domain/repositories/IUserRepository";
+import type { IRoomRepository } from "../../../domain/repositories/IRoomRepository";
+import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { Room } from "../../../domain/entities/Room";
 import { NotFoundError, ConflictError } from "../../errors/ApplicationError";
 
@@ -22,8 +22,8 @@ export interface CreateRoomResponse {
 export class CreateRoomUseCase {
     constructor(
         private roomRepository: IRoomRepository,
-        private userRepository: IUserRepository
-    ) { }
+        private userRepository: IUserRepository,
+    ) {}
 
     async execute(request: CreateRoomRequest): Promise<CreateRoomResponse> {
         const owner = await this.userRepository.findById(request.ownerId);
