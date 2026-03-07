@@ -3,6 +3,7 @@ import { db } from "../../../infra/db";
 import { usersTable, badgesTable, userBadgesTable, fansTable } from "../../../infra/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { presentUserAvatar } from "../../shared/avatarPresenter";
+import { normalizePlatformRoleName } from "../../../domain/entities/PlatformRole";
 
 export class UserController {
     async getProfile(c: Context) {
@@ -13,6 +14,7 @@ export class UserController {
                 id: usersTable.id,
                 username: usersTable.username,
                 avatar: usersTable.avatar,
+                platformRole: usersTable.platformRole,
                 level: usersTable.level,
                 xp: usersTable.xp,
                 createdAt: usersTable.createdAt,
@@ -43,6 +45,7 @@ export class UserController {
 
         return c.json({
             ...(await presentUserAvatar(users[0])),
+            platformRole: normalizePlatformRoleName(users[0]?.platformRole),
             fanCount: Number(fanCount[0]?.count ?? 0),
             badges,
         });

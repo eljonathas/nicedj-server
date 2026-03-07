@@ -13,6 +13,7 @@ export interface RegisterUserResponse {
     id: string;
     username: string;
     email: string;
+    platformRole: string | null;
     level: number;
     xp: number;
 }
@@ -43,6 +44,7 @@ export class RegisterUserUseCase {
             id: user.id,
             username: user.username,
             email: user.email,
+            platformRole: user.platformRole,
             level: user.level,
             xp: user.xp,
         };

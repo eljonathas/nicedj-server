@@ -1,8 +1,21 @@
-export type RoomRoleName = "guest" | "user" | "resident_dj" | "bouncer" | "moderator" | "manager" | "cohost" | "host";
+export type RoomRoleName =
+    | "guest"
+    | "user"
+    | "resident_dj"
+    | "coordinator"
+    | "manager"
+    | "cohost"
+    | "host";
+
+const LEGACY_ROLE_ALIASES = {
+    bouncer: "coordinator",
+    moderator: "coordinator",
+} as const;
 
 export type Permission =
     | "send_chat"
     | "join_queue"
+    | "bypass_queue_lock"
     | "vote"
     | "skip_self"
     | "skip_others"
@@ -19,8 +32,7 @@ const ROLE_HIERARCHY: RoomRoleName[] = [
     "guest",
     "user",
     "resident_dj",
-    "bouncer",
-    "moderator",
+    "coordinator",
     "manager",
     "cohost",
     "host",
@@ -29,13 +41,37 @@ const ROLE_HIERARCHY: RoomRoleName[] = [
 const ROLE_PERMISSIONS: Record<RoomRoleName, Permission[]> = {
     guest: [],
     user: ["send_chat", "join_queue", "vote", "skip_self"],
-    resident_dj: ["send_chat", "join_queue", "vote", "skip_self"],
-    bouncer: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user"],
-    moderator: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue"],
-    manager: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_roles"],
+    resident_dj: ["send_chat", "join_queue", "bypass_queue_lock", "vote", "skip_self"],
+    coordinator: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "clear_chat"],
+    manager: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue"],
     cohost: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_roles", "manage_room"],
     host: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_roles", "manage_room", "delete_room"],
 };
+
+export function normalizeRoomRoleName(
+    value: string | null | undefined,
+    options: { fallback?: RoomRoleName; isRoomOwner?: boolean } = {}
+): RoomRoleName {
+    if (options.isRoomOwner) {
+        return "host";
+    }
+
+    const normalized = value?.trim().toLowerCase();
+
+    if (!normalized) {
+        return options.fallback ?? "user";
+    }
+
+    if (normalized in LEGACY_ROLE_ALIASES) {
+        return LEGACY_ROLE_ALIASES[normalized as keyof typeof LEGACY_ROLE_ALIASES];
+    }
+
+    if (ROLE_HIERARCHY.includes(normalized as RoomRoleName)) {
+        return normalized as RoomRoleName;
+    }
+
+    return options.fallback ?? "user";
+}
 
 export class RoomRole {
     constructor(
@@ -58,5 +94,13 @@ export class RoomRole {
 
     static getRoleHierarchy(): RoomRoleName[] {
         return [...ROLE_HIERARCHY];
+    }
+
+    static normalize(value: string | null | undefined, options: { fallback?: RoomRoleName; isRoomOwner?: boolean } = {}) {
+        return normalizeRoomRoleName(value, options);
+    }
+
+    static canManage(actorRole: RoomRoleName, targetRole: RoomRoleName) {
+        return ROLE_HIERARCHY.indexOf(actorRole) > ROLE_HIERARCHY.indexOf(targetRole);
     }
 }

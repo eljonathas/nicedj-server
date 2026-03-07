@@ -6,6 +6,7 @@ export const usersTable = pgTable("users", {
     email: varchar("email", { length: 150 }).notNull().unique(),
     passwordHash: varchar("password_hash", { length: 255 }).notNull(),
     avatar: varchar("avatar", { length: 255 }),
+    platformRole: varchar("platform_role", { length: 30 }),
     level: integer("level").default(1).notNull(),
     xp: integer("xp").default(0).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -20,6 +21,7 @@ export const roomsTable = pgTable("rooms", {
     ownerId: varchar("owner_id", { length: 36 }).references(() => usersTable.id).notNull(),
     capacity: integer("capacity").default(200).notNull(),
     isPrivate: boolean("is_private").default(false).notNull(),
+    queueLocked: boolean("queue_locked").default(false).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

@@ -6,6 +6,7 @@ import { JwtService } from '../../../infra/auth/JwtService';
 import { ApplicationError } from '../../../application/errors/ApplicationError';
 import { InvalidDomainError } from '../../../domain/errors/InvalidDomainError';
 import { presentUserAvatar } from '../../shared/avatarPresenter';
+import { normalizePlatformRoleName } from '../../../domain/entities/PlatformRole';
 
 export class AuthController {
     private registerUserUseCase: RegisterUserUseCase;
@@ -71,6 +72,7 @@ export class AuthController {
             username: user.username,
             email: user.email,
             ...(await presentUserAvatar({ avatar: user.avatar })),
+            platformRole: normalizePlatformRoleName(user.platformRole),
             level: user.level,
             xp: user.xp,
         });

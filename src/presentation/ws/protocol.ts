@@ -13,6 +13,7 @@ export type ClientCommand =
     | "send_chat"
     | "join_queue"
     | "leave_queue"
+    | "reorder_queue"
     | "enqueue_track"
     | "remove_from_playlist"
     | "reorder_playlist"
@@ -72,6 +73,11 @@ export interface SendChatPayload {
     content: string;
 }
 
+export interface ReorderQueuePayload {
+    targetUserId: string;
+    toPosition: number;
+}
+
 export interface VotePayload {
     type: "woot" | "meh" | "grab";
 }
@@ -110,8 +116,9 @@ export interface PlaybackSyncPayload {
 
 export interface RoomStateSnapshotPayload {
     roomId: string;
-    users: Array<{ id: string; username: string; avatar: string | null; role: string }>;
+    users: Array<{ id: string; username: string; avatar: string | null; role: string; platformRole?: string | null }>;
     queue: string[];
+    queueLocked?: boolean;
     playback: PlaybackSyncPayload | null;
     votes: { woots: number; mehs: number; grabs: number; wootUserIds: string[] };
 }
@@ -121,6 +128,7 @@ export interface UserPresencePayload {
     username: string;
     avatar: string | null;
     role: string;
+    platformRole?: string | null;
 }
 
 export interface VotesSnapshotPayload {

@@ -15,6 +15,13 @@
       "when": 1772920800000,
       "tag": "0001_avatar_economy_shop",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1772967600000,
+      "tag": "0002_room_roles_platform_access",
+      "breakpoints": true
     }
   ]
 }

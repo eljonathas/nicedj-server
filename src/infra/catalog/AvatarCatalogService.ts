@@ -1,17 +1,15 @@
-type ManifestAvatarItem = {
+type CatalogDataItem = {
     id: string;
     name: string;
-    category: string;
     collection: string;
-    type: "free" | "level" | "subscription";
+    type: AvatarCatalogType;
     status: string;
-    unlocked: boolean;
     unlockLevel: number | null;
     url: string;
 };
 
-type ManifestPayload = {
-    items: ManifestAvatarItem[];
+type CatalogDataPayload = {
+    items: CatalogDataItem[];
 };
 
 export type AvatarCurrency = "free" | "coins" | "diamonds";
@@ -45,11 +43,7 @@ const PREMIUM_BASE_PRICE = 90;
 const LEVEL_BASE_PRICE = 140;
 const LEVEL_STEP_PRICE = 65;
 
-const manifestFiles = [
-    { path: "../../../../app/public/manifests/free.json", type: "free" as const },
-    { path: "../../../../app/public/manifests/level.json", type: "level" as const },
-    { path: "../../../../app/public/manifests/subscription.json", type: "premium" as const },
-] as const;
+const catalogDataFile = "./avatarCatalog.data.json";
 
 const STORE_SECTIONS: StoreSection[] = [
     { id: "free", label: "Free", marker: "Liberados desde o inicio" },
@@ -100,29 +94,23 @@ export class AvatarCatalogService {
     }
 
     private async loadItems() {
-        const payloads = await Promise.all(
-            manifestFiles.map(async (manifest) => {
-                const file = Bun.file(new URL(manifest.path, import.meta.url));
-                const payload = JSON.parse(await file.text()) as ManifestPayload;
-                return payload.items.map((item) => this.mapManifestItem(item, manifest.type));
-            })
-        );
-
-        return payloads.flat();
+        const file = Bun.file(new URL(catalogDataFile, import.meta.url));
+        const payload = JSON.parse(await file.text()) as CatalogDataPayload;
+        return payload.items.map((item) => this.mapCatalogItem(item));
     }
 
-    private mapManifestItem(item: ManifestAvatarItem, type: AvatarCatalogType): AvatarCatalogItem {
-        const unlockLevel = item.unlockLevel ?? (type === "level" ? 1 : null);
+    private mapCatalogItem(item: CatalogDataItem): AvatarCatalogItem {
+        const unlockLevel = item.unlockLevel ?? (item.type === "level" ? 1 : null);
 
         return {
             id: item.id.toLowerCase(),
             name: this.formatDisplayName(item.name),
             collection: item.collection,
-            type,
+            type: item.type,
             status: item.status,
             unlockLevel,
-            price: this.getPrice(type, unlockLevel),
-            currency: this.getCurrency(type),
+            price: this.getPrice(item.type, unlockLevel),
+            currency: this.getCurrency(item.type),
             url: item.url,
             frameWidth: SPRITE_FRAME_WIDTH,
             frameCount: SPRITE_FRAME_COUNT,

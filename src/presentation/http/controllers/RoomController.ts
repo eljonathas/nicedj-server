@@ -4,7 +4,7 @@ import { JoinRoomUseCase } from '../../../application/use-cases/rooms/JoinRoomUs
 import { DrizzleRoomRepository } from '../../../infra/repositories/DrizzleRoomRepository';
 import { DrizzleUserRepository } from '../../../infra/repositories/DrizzleUserRepository';
 import { db } from '../../../infra/db';
-import { roomsTable, usersTable } from '../../../infra/db/schema';
+import { roomRolesTable, roomsTable, usersTable } from '../../../infra/db/schema';
 import { ApplicationError, NotFoundError, ConflictError } from '../../../application/errors/ApplicationError';
 import { InvalidDomainError } from '../../../domain/errors/InvalidDomainError';
 import { eq } from 'drizzle-orm';
@@ -45,6 +45,7 @@ export class RoomController {
                     ownerUsername: usersTable.username,
                     capacity: roomsTable.capacity,
                     isPrivate: roomsTable.isPrivate,
+                    queueLocked: roomsTable.queueLocked,
                 })
                 .from(roomsTable)
                 .leftJoin(usersTable, eq(usersTable.id, roomsTable.ownerId))
@@ -66,6 +67,7 @@ export class RoomController {
                     ownerUsername: room.ownerUsername ?? 'host',
                     capacity: room.capacity,
                     isPrivate: room.isPrivate,
+                    queueLocked: room.queueLocked,
                     activeUsersCount: runtime.activeUsersCount,
                     activeUsers: runtime.activeUsers,
                     currentPlayback: runtime.currentPlayback,
@@ -89,6 +91,7 @@ export class RoomController {
                     ownerUsername: usersTable.username,
                     capacity: roomsTable.capacity,
                     isPrivate: roomsTable.isPrivate,
+                    queueLocked: roomsTable.queueLocked,
                 })
                 .from(roomsTable)
                 .leftJoin(usersTable, eq(usersTable.id, roomsTable.ownerId))
@@ -106,6 +109,7 @@ export class RoomController {
                 ownerUsername: room.ownerUsername ?? 'host',
                 capacity: room.capacity,
                 isPrivate: room.isPrivate,
+                queueLocked: room.queueLocked,
             });
         } catch {
             return c.json({ error: "Internal server error" }, 500);
@@ -124,6 +128,13 @@ export class RoomController {
                 capacity: body.capacity || 50,
                 isPrivate: body.isPrivate || false,
             });
+
+            await db.insert(roomRolesTable).values({
+                id: crypto.randomUUID(),
+                userId,
+                roomId: result.id,
+                role: 'host',
+            }).onConflictDoNothing();
 
             return c.json(result, 201);
         } catch (error: any) {

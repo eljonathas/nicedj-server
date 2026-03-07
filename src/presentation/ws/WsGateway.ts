@@ -1,5 +1,5 @@
 import type { ServerWebSocket } from "bun";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
 import {
     getDjPlaybackXpOptions,
     getVoteXpOptions,
@@ -8,7 +8,9 @@ import {
 import { ProgressionService, type ProgressionUpdate } from "../../application/services/ProgressionService";
 import { SendChatMessageUseCase } from "../../application/use-cases/chat/SendChatMessageUseCase";
 import { PlaybackState } from "../../domain/entities/PlaybackState";
+import { normalizePlatformRoleName, type PlatformRoleName } from "../../domain/entities/PlatformRole";
 import { RoomQueue } from "../../domain/entities/RoomQueue";
+import { normalizeRoomRoleName, RoomRole, type Permission, type RoomRoleName } from "../../domain/entities/RoomRole";
 import { Track } from "../../domain/entities/Track";
 import { Vote, type VoteType } from "../../domain/entities/Vote";
 import { VoteSnapshot } from "../../domain/services/VoteSnapshot";
@@ -18,9 +20,14 @@ import { MediaResolverService } from "../../infra/media/MediaResolverService";
 import { DrizzleUserRepository } from "../../infra/repositories/DrizzleUserRepository";
 import { resolveUserAvatar } from "../shared/avatarPresenter";
 import {
+    auditLogsTable,
+    bansTable,
+    chatMessagesTable,
+    mutesTable,
     playlistTracksTable,
     playlistsTable,
     roomRolesTable,
+    roomsTable,
     tracksTable,
     usersTable,
 } from "../../infra/db/schema";
@@ -43,7 +50,8 @@ type BunWS = ServerWebSocket<WSData>;
 type RoomPresenceEntry = {
     username: string;
     avatar: string | null;
-    role: string;
+    role: RoomRoleName;
+    platformRole: PlatformRoleName;
     connections: number;
 };
 
@@ -69,6 +77,13 @@ type PublicRoomState = {
         artist: string;
         thumbnailUrl: string | null;
     } | null;
+};
+
+type RoomAccessContext = {
+    ownerId: string;
+    queueLocked: boolean;
+    role: RoomRoleName;
+    roomRole: RoomRole;
 };
 
 export class WsGateway {
@@ -193,8 +208,44 @@ export class WsGateway {
                     await this.handleLeaveQueue(ws, requestId);
                     break;
 
+                case "reorder_queue":
+                    await this.handleReorderQueue(
+                        ws,
+                        parsed.payload as { targetUserId: string; toPosition: number },
+                        requestId
+                    );
+                    break;
+
                 case "vote":
                     await this.handleVote(ws, parsed.payload as { type: VoteType }, requestId);
+                    break;
+
+                case "mute_user":
+                    await this.handleMuteUser(
+                        ws,
+                        parsed.payload as { targetUserId: string; reason?: string; durationMs?: number },
+                        requestId
+                    );
+                    break;
+
+                case "kick_user":
+                    await this.handleKickUser(
+                        ws,
+                        parsed.payload as { targetUserId: string; reason?: string },
+                        requestId
+                    );
+                    break;
+
+                case "ban_user":
+                    await this.handleBanUser(
+                        ws,
+                        parsed.payload as { targetUserId: string; reason?: string; durationMs?: number },
+                        requestId
+                    );
+                    break;
+
+                case "clear_chat":
+                    await this.handleClearChat(ws, requestId);
                     break;
 
                 default:
@@ -208,6 +259,12 @@ export class WsGateway {
     private async handleJoinRoom(ws: BunWS, payload: { roomId: string }, requestId?: string) {
         if (!payload?.roomId || typeof payload.roomId !== "string") {
             ws.send(createError("roomId is required", requestId));
+            return;
+        }
+
+        const activeBan = await this.getActiveBan(payload.roomId, ws.data.userId);
+        if (activeBan) {
+            ws.send(createError("You are banned from this room", requestId));
             return;
         }
 
@@ -262,7 +319,8 @@ export class WsGateway {
                     userId: ws.data.userId,
                     username: member?.username ?? ws.data.username,
                     avatar: member?.avatar ?? null,
-                    role: member?.role ?? "guest",
+                    role: member?.role ?? "user",
+                    platformRole: member?.platformRole ?? "none",
                 })
             );
         }
@@ -270,7 +328,7 @@ export class WsGateway {
 
     private async handleLeaveRoom(ws: BunWS, requestId?: string) {
         if (!ws.data.roomId) {
-            ws.send(createError("Not in a room", requestId));
+            ws.send(createAck("leave_room", requestId || "", { roomId: null }));
             return;
         }
 
@@ -302,6 +360,18 @@ export class WsGateway {
             return;
         }
 
+        const access = await this.requireRoomPermission(ws.data.userId, ws.data.roomId, "send_chat");
+        if (!access.roomRole.hasPermission("send_chat")) {
+            ws.send(createError("You cannot chat in this room", requestId));
+            return;
+        }
+
+        const activeMute = await this.getActiveMute(ws.data.roomId, ws.data.userId);
+        if (activeMute) {
+            ws.send(createError("You are muted in this room", requestId));
+            return;
+        }
+
         const result = await this.sendChatMessageUseCase.execute({
             roomId: ws.data.roomId,
             userId: ws.data.userId,
@@ -309,10 +379,18 @@ export class WsGateway {
             skipMembershipCheck: true,
         });
 
+        const member =
+            this.roomMembers.get(ws.data.roomId)?.get(ws.data.userId) ??
+            await this.getUserPresenceProfile(ws.data.userId, ws.data.roomId);
+
         const chatEvent = createEvent("message_created", {
             id: result.id,
+            roomId: result.roomId,
             userId: result.userId,
-            username: ws.data.username,
+            username: member.username,
+            avatar: member.avatar,
+            role: member.role,
+            platformRole: member.platformRole,
             content: result.content,
             timestamp: result.timestamp.toISOString(),
         });
@@ -327,7 +405,13 @@ export class WsGateway {
         }
 
         const roomId = ws.data.roomId;
+        const access = await this.requireRoomPermission(ws.data.userId, roomId, "join_queue");
         const runtime = this.getRoomRuntime(roomId);
+
+        if (access.queueLocked && !access.roomRole.hasPermission("bypass_queue_lock")) {
+            ws.send(createError("The DJ queue is locked for regular users", requestId));
+            return;
+        }
 
         const playlist = await this.getPlayablePlaylistHead(ws.data.userId);
         if (!playlist) {
@@ -359,6 +443,213 @@ export class WsGateway {
         }
 
         ws.send(createAck("leave_queue", requestId || "", { roomId }));
+    }
+
+    private async handleReorderQueue(
+        ws: BunWS,
+        payload: { targetUserId: string; toPosition: number },
+        requestId?: string
+    ) {
+        if (!ws.data.roomId) {
+            ws.send(createError("Not in a room", requestId));
+            return;
+        }
+
+        await this.requireRoomPermission(ws.data.userId, ws.data.roomId, "manage_queue");
+
+        if (!payload?.targetUserId || typeof payload.targetUserId !== "string") {
+            ws.send(createError("targetUserId is required", requestId));
+            return;
+        }
+
+        if (!Number.isInteger(payload.toPosition)) {
+            ws.send(createError("toPosition must be an integer", requestId));
+            return;
+        }
+
+        const runtime = this.getRoomRuntime(ws.data.roomId);
+        const queue = runtime.queue.queue;
+        const currentDjId = runtime.playback.djId;
+        const isCurrentDjPinned = Boolean(runtime.playback.track && currentDjId && queue[0] === currentDjId);
+        const currentIndex = queue.indexOf(payload.targetUserId);
+
+        if (currentIndex === -1) {
+            ws.send(createError("Target user is not in the DJ queue", requestId));
+            return;
+        }
+
+        if (isCurrentDjPinned && payload.targetUserId === currentDjId) {
+            ws.send(createError("The current DJ cannot be moved while playing", requestId));
+            return;
+        }
+
+        const minIndex = isCurrentDjPinned ? 1 : 0;
+        const maxIndex = queue.length - 1;
+        const nextIndex = Math.max(minIndex, Math.min(payload.toPosition, maxIndex));
+
+        if (currentIndex === nextIndex) {
+            ws.send(createAck("reorder_queue", requestId || "", { queue }));
+            return;
+        }
+
+        runtime.queue.moveUser(payload.targetUserId, nextIndex);
+
+        const actor = this.roomMembers.get(ws.data.roomId)?.get(ws.data.userId)
+            ?? await this.getUserPresenceProfile(ws.data.userId, ws.data.roomId);
+        const target = this.roomMembers.get(ws.data.roomId)?.get(payload.targetUserId)
+            ?? await this.getUserPresenceProfile(payload.targetUserId, ws.data.roomId);
+
+        await this.writeAuditLog(ws.data.roomId, ws.data.userId, "queue_reordered", payload.targetUserId, {
+            fromPosition: currentIndex,
+            toPosition: nextIndex,
+        });
+
+        this.publishToRoom(
+            ws.data.roomId,
+            createEvent("queue_reordered", {
+                queue: runtime.queue.queue,
+                actorUserId: ws.data.userId,
+                targetUserId: payload.targetUserId,
+                fromPosition: currentIndex,
+                toPosition: nextIndex,
+            })
+        );
+
+        this.publishSystemMessage(
+            ws.data.roomId,
+            `${actor.username} moveu ${target.username} para a posição ${nextIndex + 1} da fila.`
+        );
+
+        ws.send(createAck("reorder_queue", requestId || "", { queue: runtime.queue.queue }));
+    }
+
+    private async handleMuteUser(
+        ws: BunWS,
+        payload: { targetUserId: string; reason?: string; durationMs?: number },
+        requestId?: string
+    ) {
+        if (!ws.data.roomId) {
+            ws.send(createError("Not in a room", requestId));
+            return;
+        }
+
+        const target = await this.requireModerationTarget(ws.data.userId, ws.data.roomId, payload.targetUserId, "mute_user");
+        const muteDurationMs = Math.max(60_000, payload.durationMs ?? 15 * 60_000);
+        const expiresAt = new Date(Date.now() + muteDurationMs);
+
+        await db.insert(mutesTable).values({
+            id: crypto.randomUUID(),
+            roomId: ws.data.roomId,
+            userId: payload.targetUserId,
+            moderatorId: ws.data.userId,
+            reason: payload.reason?.trim() || "Muted by room staff",
+            expiresAt,
+            createdAt: new Date(),
+        });
+
+        await this.writeAuditLog(ws.data.roomId, ws.data.userId, "mute_user", payload.targetUserId, {
+            targetRole: target.role,
+            reason: payload.reason?.trim() || null,
+            durationMs: muteDurationMs,
+        });
+
+        const event = createEvent("user_muted", {
+            userId: payload.targetUserId,
+            moderatorId: ws.data.userId,
+            reason: payload.reason?.trim() || null,
+            expiresAt: expiresAt.toISOString(),
+        });
+
+        this.publishToRoom(ws.data.roomId, event);
+        ws.send(createAck("mute_user", requestId || "", { userId: payload.targetUserId, expiresAt: expiresAt.toISOString() }));
+    }
+
+    private async handleKickUser(
+        ws: BunWS,
+        payload: { targetUserId: string; reason?: string },
+        requestId?: string
+    ) {
+        if (!ws.data.roomId) {
+            ws.send(createError("Not in a room", requestId));
+            return;
+        }
+
+        const target = await this.requireModerationTarget(ws.data.userId, ws.data.roomId, payload.targetUserId, "kick_user");
+
+        await this.writeAuditLog(ws.data.roomId, ws.data.userId, "kick_user", payload.targetUserId, {
+            targetRole: target.role,
+            reason: payload.reason?.trim() || null,
+        });
+
+        await this.ejectUserFromRoom(ws.data.roomId, payload.targetUserId, "user_kicked", {
+            userId: payload.targetUserId,
+            moderatorId: ws.data.userId,
+            reason: payload.reason?.trim() || null,
+        });
+
+        ws.send(createAck("kick_user", requestId || "", { userId: payload.targetUserId }));
+    }
+
+    private async handleBanUser(
+        ws: BunWS,
+        payload: { targetUserId: string; reason?: string; durationMs?: number },
+        requestId?: string
+    ) {
+        if (!ws.data.roomId) {
+            ws.send(createError("Not in a room", requestId));
+            return;
+        }
+
+        const target = await this.requireModerationTarget(ws.data.userId, ws.data.roomId, payload.targetUserId, "ban_user");
+        const expiresAt =
+            typeof payload.durationMs === "number" && payload.durationMs > 0
+                ? new Date(Date.now() + Math.max(payload.durationMs, 60_000))
+                : null;
+
+        await db.insert(bansTable).values({
+            id: crypto.randomUUID(),
+            roomId: ws.data.roomId,
+            userId: payload.targetUserId,
+            moderatorId: ws.data.userId,
+            reason: payload.reason?.trim() || "Banned by room staff",
+            expiresAt,
+            createdAt: new Date(),
+        });
+
+        await this.writeAuditLog(ws.data.roomId, ws.data.userId, "ban_user", payload.targetUserId, {
+            targetRole: target.role,
+            reason: payload.reason?.trim() || null,
+            durationMs: payload.durationMs ?? null,
+        });
+
+        await this.ejectUserFromRoom(ws.data.roomId, payload.targetUserId, "user_banned", {
+            userId: payload.targetUserId,
+            moderatorId: ws.data.userId,
+            reason: payload.reason?.trim() || null,
+            expiresAt: expiresAt?.toISOString() ?? null,
+        });
+
+        ws.send(createAck("ban_user", requestId || "", {
+            userId: payload.targetUserId,
+            expiresAt: expiresAt?.toISOString() ?? null,
+        }));
+    }
+
+    private async handleClearChat(ws: BunWS, requestId?: string) {
+        if (!ws.data.roomId) {
+            ws.send(createError("Not in a room", requestId));
+            return;
+        }
+
+        await this.requireRoomPermission(ws.data.userId, ws.data.roomId, "clear_chat");
+
+        await db.delete(chatMessagesTable).where(eq(chatMessagesTable.roomId, ws.data.roomId));
+        await this.writeAuditLog(ws.data.roomId, ws.data.userId, "clear_chat", null, {});
+        this.publishToRoom(ws.data.roomId, createEvent("chat_cleared", {
+            moderatorId: ws.data.userId,
+        }));
+
+        ws.send(createAck("clear_chat", requestId || "", { roomId: ws.data.roomId }));
     }
 
     private async handleVote(ws: BunWS, payload: { type: VoteType }, requestId?: string) {
@@ -596,6 +887,194 @@ export class WsGateway {
         return null;
     }
 
+    private async getRoomAccessContext(userId: string, roomId: string): Promise<RoomAccessContext> {
+        const room = await this.getRoomRecord(roomId);
+        const roles = await db
+            .select({ role: roomRolesTable.role })
+            .from(roomRolesTable)
+            .where(and(eq(roomRolesTable.userId, userId), eq(roomRolesTable.roomId, roomId)));
+
+        const role = normalizeRoomRoleName(roles[0]?.role, {
+            fallback: "user",
+            isRoomOwner: room.ownerId === userId,
+        });
+
+        return {
+            ownerId: room.ownerId,
+            queueLocked: room.queueLocked,
+            role,
+            roomRole: new RoomRole(userId, roomId, role),
+        };
+    }
+
+    private async getRoomRecord(roomId: string) {
+        const rooms = await db
+            .select({
+                ownerId: roomsTable.ownerId,
+                queueLocked: roomsTable.queueLocked,
+            })
+            .from(roomsTable)
+            .where(eq(roomsTable.id, roomId));
+
+        const room = rooms[0];
+        if (!room) {
+            throw new Error("Room not found");
+        }
+
+        return room;
+    }
+
+    private async requireRoomPermission(userId: string, roomId: string, permission: Permission) {
+        const access = await this.getRoomAccessContext(userId, roomId);
+        if (!access.roomRole.hasPermission(permission)) {
+            throw new Error(this.getPermissionErrorMessage(permission));
+        }
+
+        return access;
+    }
+
+    private getPermissionErrorMessage(permission: Permission) {
+        switch (permission) {
+            case "send_chat":
+                return "You cannot chat in this room";
+            case "join_queue":
+                return "You cannot join the DJ queue in this room";
+            case "mute_user":
+                return "You cannot mute users in this room";
+            case "kick_user":
+                return "You cannot kick users in this room";
+            case "ban_user":
+                return "You cannot ban users in this room";
+            case "clear_chat":
+                return "You cannot clear the room chat";
+            default:
+                return "You do not have permission for this action";
+        }
+    }
+
+    private async requireModerationTarget(
+        actorUserId: string,
+        roomId: string,
+        targetUserId: string | undefined,
+        permission: "mute_user" | "kick_user" | "ban_user"
+    ) {
+        if (!targetUserId || typeof targetUserId !== "string") {
+            throw new Error("targetUserId is required");
+        }
+
+        if (actorUserId === targetUserId) {
+            throw new Error("You cannot moderate yourself");
+        }
+
+        if (!this.roomMembers.get(roomId)?.has(targetUserId)) {
+            throw new Error("Target user is not currently in the room");
+        }
+
+        const actorAccess = await this.requireRoomPermission(actorUserId, roomId, permission);
+        const targetProfile = await this.getUserPresenceProfile(targetUserId, roomId);
+
+        if (!RoomRole.canManage(actorAccess.role, targetProfile.role)) {
+            throw new Error("You cannot moderate a user with the same or higher role");
+        }
+
+        return targetProfile;
+    }
+
+    private async getActiveMute(roomId: string, userId: string) {
+        const now = new Date();
+        const records = await db
+            .select({
+                id: mutesTable.id,
+                expiresAt: mutesTable.expiresAt,
+            })
+            .from(mutesTable)
+            .where(
+                and(
+                    eq(mutesTable.roomId, roomId),
+                    eq(mutesTable.userId, userId),
+                    gt(mutesTable.expiresAt, now)
+                )
+            );
+
+        return records[0] ?? null;
+    }
+
+    private async getActiveBan(roomId: string, userId: string) {
+        const now = new Date();
+        const records = await db
+            .select({
+                id: bansTable.id,
+                expiresAt: bansTable.expiresAt,
+            })
+            .from(bansTable)
+            .where(
+                and(
+                    eq(bansTable.roomId, roomId),
+                    eq(bansTable.userId, userId),
+                    or(isNull(bansTable.expiresAt), gt(bansTable.expiresAt, now))
+                )
+            );
+
+        return records[0] ?? null;
+    }
+
+    private async writeAuditLog(
+        roomId: string,
+        actorId: string,
+        action: string,
+        targetId: string | null,
+        details: Record<string, unknown>
+    ) {
+        await db.insert(auditLogsTable).values({
+            id: crypto.randomUUID(),
+            roomId,
+            actorId,
+            action,
+            targetId,
+            details,
+            createdAt: new Date(),
+        });
+    }
+
+    private async ejectUserFromRoom(
+        roomId: string,
+        userId: string,
+        eventName: "user_kicked" | "user_banned",
+        payload: Record<string, unknown>
+    ) {
+        this.cancelPendingDisconnect(roomId, userId);
+        const username = this.roomMembers.get(roomId)?.get(userId)?.username ?? userId;
+
+        let hadRoomSocket = false;
+        for (const socket of this.activeSockets) {
+            if (socket.data.userId !== userId || socket.data.roomId !== roomId) {
+                continue;
+            }
+
+            hadRoomSocket = true;
+            socket.unsubscribe(`room:${roomId}`);
+            socket.data.roomId = undefined;
+            socket.send(createEvent(eventName, payload));
+        }
+
+        const removedPresence = this.forceRemovePresence(roomId, userId);
+        const queueChanged = await this.removeUserFromQueue(roomId, userId);
+
+        if (removedPresence || hadRoomSocket) {
+            this.publishToRoom(
+                roomId,
+                createEvent("user_left", {
+                    userId,
+                    username,
+                })
+            );
+        }
+
+        if (removedPresence || queueChanged) {
+            await this.publishRoomSnapshot(roomId);
+        }
+    }
+
     private async promotePlaylistToActive(userId: string, playlistId: string) {
         await db.update(playlistsTable).set({ isActive: false }).where(eq(playlistsTable.userId, userId));
         await db.update(playlistsTable).set({ isActive: true }).where(eq(playlistsTable.id, playlistId));
@@ -681,10 +1160,12 @@ export class WsGateway {
     }
 
     private async getUserPresenceProfile(userId: string, roomId: string) {
+        const room = await this.getRoomRecord(roomId);
         const users = await db
             .select({
                 username: usersTable.username,
                 avatar: usersTable.avatar,
+                platformRole: usersTable.platformRole,
             })
             .from(usersTable)
             .where(eq(usersTable.id, userId));
@@ -697,14 +1178,18 @@ export class WsGateway {
         return {
             username: users[0]?.username ?? this.connections.get(userId)?.data.username ?? userId,
             avatar: await resolveUserAvatar(users[0]?.avatar),
-            role: roles[0]?.role ?? "guest",
+            role: normalizeRoomRoleName(roles[0]?.role, {
+                fallback: "user",
+                isRoomOwner: room.ownerId === userId,
+            }),
+            platformRole: normalizePlatformRoleName(users[0]?.platformRole),
         };
     }
 
     private addPresence(
         roomId: string,
         userId: string,
-        profile: { username: string; avatar: string | null; role: string }
+        profile: { username: string; avatar: string | null; role: RoomRoleName; platformRole: PlatformRoleName }
     ): boolean {
         const roomMap = this.roomMembers.get(roomId) || new Map<string, RoomPresenceEntry>();
         const existing = roomMap.get(userId);
@@ -714,6 +1199,7 @@ export class WsGateway {
                 username: profile.username,
                 avatar: profile.avatar,
                 role: profile.role,
+                platformRole: profile.platformRole,
                 connections: existing.connections + 1,
             });
             this.roomMembers.set(roomId, roomMap);
@@ -724,6 +1210,7 @@ export class WsGateway {
             username: profile.username,
             avatar: profile.avatar,
             role: profile.role,
+            platformRole: profile.platformRole,
             connections: 1,
         });
         this.roomMembers.set(roomId, roomMap);
@@ -746,6 +1233,7 @@ export class WsGateway {
                 username: existing.username,
                 avatar: existing.avatar,
                 role: existing.role,
+                platformRole: existing.platformRole,
                 connections: existing.connections - 1,
             });
             return "decremented";
@@ -756,6 +1244,7 @@ export class WsGateway {
                 username: existing.username,
                 avatar: existing.avatar,
                 role: existing.role,
+                platformRole: existing.platformRole,
                 connections: 0,
             });
             return "deferred";
@@ -786,9 +1275,24 @@ export class WsGateway {
         return true;
     }
 
+    private forceRemovePresence(roomId: string, userId: string) {
+        const roomMap = this.roomMembers.get(roomId);
+        if (!roomMap?.has(userId)) {
+            return false;
+        }
+
+        roomMap.delete(userId);
+        if (roomMap.size === 0) {
+            this.roomMembers.delete(roomId);
+        }
+
+        return true;
+    }
+
     private async buildRoomSnapshot(roomId: string): Promise<Record<string, unknown>> {
         const roomMap = this.roomMembers.get(roomId);
         const runtime = this.getRoomRuntime(roomId);
+        const room = await this.getRoomRecord(roomId);
         const now = Date.now();
         const playback = runtime.playback.track
             ? await this.buildPlaybackPayload(roomId, runtime.playback, now)
@@ -797,14 +1301,26 @@ export class WsGateway {
         return {
             roomId,
             users: roomMap
-                ? Array.from(roomMap.entries()).map(([id, member]) => ({
-                    id,
-                    username: member.username,
-                    avatar: member.avatar,
-                    role: member.role,
-                }))
+                ? Array.from(roomMap.entries())
+                    .map(([id, member]) => ({
+                        id,
+                        username: member.username,
+                        avatar: member.avatar,
+                        role: member.role,
+                        platformRole: member.platformRole,
+                    }))
+                    .sort((left, right) => {
+                        const roleDelta = RoomRole.getRoleHierarchy().indexOf(right.role as RoomRoleName)
+                            - RoomRole.getRoleHierarchy().indexOf(left.role as RoomRoleName);
+                        if (roleDelta !== 0) {
+                            return roleDelta;
+                        }
+
+                        return left.username.localeCompare(right.username);
+                    })
                 : [],
             queue: runtime.queue.queue,
+            queueLocked: room.queueLocked,
             playback,
             votes: runtime.votes.toJSON(),
         };
@@ -860,6 +1376,21 @@ export class WsGateway {
                 socket.send(message);
             }
         }
+    }
+
+    private publishSystemMessage(roomId: string, content: string) {
+        this.publishToRoom(roomId, createEvent("message_created", {
+            id: `system-${crypto.randomUUID()}`,
+            roomId,
+            userId: "system",
+            username: "Sistema",
+            avatar: null,
+            role: "host",
+            platformRole: "none",
+            content,
+            timestamp: new Date().toISOString(),
+            system: true,
+        }));
     }
 
     private publishProgressionUpdate(update: ProgressionUpdate | null) {

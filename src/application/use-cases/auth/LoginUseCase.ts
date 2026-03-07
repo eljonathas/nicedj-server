@@ -1,6 +1,7 @@
 import { IUserRepository } from "../../../domain/repositories/IUserRepository";
 import { JwtService } from "../../../infra/auth/JwtService";
 import { ApplicationError, NotFoundError } from "../../errors/ApplicationError";
+import { normalizePlatformRoleName, type PlatformRoleName } from "../../../domain/entities/PlatformRole";
 
 export interface LoginRequest {
     email: string;
@@ -15,6 +16,7 @@ export interface LoginResponse {
         username: string;
         email: string;
         avatar: string | null;
+        platformRole: PlatformRoleName;
         level: number;
         xp: number;
     };
@@ -50,6 +52,7 @@ export class LoginUseCase {
                 username: user.username,
                 email: user.email,
                 avatar: user.avatar,
+                platformRole: normalizePlatformRoleName(user.platformRole),
                 level: user.level,
                 xp: user.xp,
             },

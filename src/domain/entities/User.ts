@@ -8,6 +8,7 @@ export interface UserProps {
     email: string;
     passwordHash: string;
     avatar: string | null;
+    platformRole: string | null;
     level: number;
     xp: number;
     createdAt: Date;
@@ -19,6 +20,7 @@ export interface CreateUserProps {
     email: string;
     password: string;
     avatar?: string;
+    platformRole?: string | null;
 }
 
 export class User {
@@ -50,6 +52,7 @@ export class User {
             email: props.email,
             passwordHash,
             avatar: props.avatar || DEFAULT_AVATAR_ID,
+            platformRole: props.platformRole ?? null,
             level: 1,
             xp: 0,
             createdAt: new Date(),
@@ -66,6 +69,7 @@ export class User {
     get email() { return this.props.email; }
     get passwordHash() { return this.props.passwordHash; }
     get avatar() { return this.props.avatar; }
+    get platformRole() { return this.props.platformRole; }
     get level() { return this.props.level; }
     get xp() { return this.props.xp; }
     get createdAt() { return this.props.createdAt; }
