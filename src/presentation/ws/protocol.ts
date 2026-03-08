@@ -8,6 +8,7 @@ export interface WsMessage {
 }
 
 export type ClientCommand =
+    | "authenticate"
     | "join_room"
     | "leave_room"
     | "send_chat"
@@ -71,6 +72,10 @@ export interface JoinRoomPayload {
 
 export interface SendChatPayload {
     content: string;
+}
+
+export interface AuthenticatePayload {
+    token: string;
 }
 
 export interface ReorderQueuePayload {

@@ -19,7 +19,11 @@ import {
 import type { WsPublisherLike } from "./WsPublisher";
 import type { WsRoomDataServiceLike } from "./WsRoomDataService";
 import type { WsStateStore } from "./WsStateStore";
-import type { BunWS, RoomRuntime, UserPresenceProfile } from "./types";
+import type {
+    AuthenticatedBunWS,
+    RoomRuntime,
+    UserPresenceProfile,
+} from "./types";
 
 export type WsRoomAccessService = {
     getRoomAccessContext(userId: string, roomId: string): Promise<{
@@ -70,7 +74,7 @@ export class WsCommandService {
     }
 
     async handleJoinRoom(
-        ws: BunWS,
+        ws: AuthenticatedBunWS,
         payload: { roomId: string },
         requestId?: string,
     ) {
@@ -164,7 +168,7 @@ export class WsCommandService {
         }
     }
 
-    async handleLeaveRoom(ws: BunWS, requestId?: string) {
+    async handleLeaveRoom(ws: AuthenticatedBunWS, requestId?: string) {
         if (!ws.data.roomId) {
             ws.send(createAck("leave_room", requestId || "", { roomId: null }));
             return;
@@ -195,7 +199,7 @@ export class WsCommandService {
     }
 
     async handleSendChat(
-        ws: BunWS,
+        ws: AuthenticatedBunWS,
         payload: { content: string },
         requestId?: string,
     ) {
@@ -252,7 +256,7 @@ export class WsCommandService {
         );
     }
 
-    async handleJoinQueue(ws: BunWS, requestId?: string) {
+    async handleJoinQueue(ws: AuthenticatedBunWS, requestId?: string) {
         if (!ws.data.roomId) {
             ws.send(createError("Not in a room", requestId));
             return;
@@ -287,7 +291,7 @@ export class WsCommandService {
         ws.send(createAck("join_queue", requestId || "", { queue: runtime.queue.queue }));
     }
 
-    async handleLeaveQueue(ws: BunWS, requestId?: string) {
+    async handleLeaveQueue(ws: AuthenticatedBunWS, requestId?: string) {
         if (!ws.data.roomId) {
             ws.send(createError("Not in a room", requestId));
             return;
@@ -303,7 +307,7 @@ export class WsCommandService {
     }
 
     async handleReorderQueue(
-        ws: BunWS,
+        ws: AuthenticatedBunWS,
         payload: { targetUserId: string; toPosition: number },
         requestId?: string,
     ) {
@@ -399,7 +403,7 @@ export class WsCommandService {
     }
 
     async handleMuteUser(
-        ws: BunWS,
+        ws: AuthenticatedBunWS,
         payload: { targetUserId: string; reason?: string; durationMs?: number },
         requestId?: string,
     ) {
@@ -457,7 +461,7 @@ export class WsCommandService {
     }
 
     async handleKickUser(
-        ws: BunWS,
+        ws: AuthenticatedBunWS,
         payload: { targetUserId: string; reason?: string },
         requestId?: string,
     ) {
@@ -494,7 +498,7 @@ export class WsCommandService {
     }
 
     async handleBanUser(
-        ws: BunWS,
+        ws: AuthenticatedBunWS,
         payload: { targetUserId: string; reason?: string; durationMs?: number },
         requestId?: string,
     ) {
@@ -550,7 +554,7 @@ export class WsCommandService {
         );
     }
 
-    async handleClearChat(ws: BunWS, requestId?: string) {
+    async handleClearChat(ws: AuthenticatedBunWS, requestId?: string) {
         if (!ws.data.roomId) {
             ws.send(createError("Not in a room", requestId));
             return;
@@ -582,7 +586,7 @@ export class WsCommandService {
     }
 
     async handleVote(
-        ws: BunWS,
+        ws: AuthenticatedBunWS,
         payload: { type: VoteType },
         requestId?: string,
     ) {
@@ -665,7 +669,7 @@ export class WsCommandService {
         ws.send(createAck("vote", requestId || "", { type: payload.type }));
     }
 
-    async handleSocketClose(ws: BunWS) {
+    async handleSocketClose(ws: AuthenticatedBunWS) {
         this.state.unregisterSocket(ws);
 
         if (!ws.data.roomId) {

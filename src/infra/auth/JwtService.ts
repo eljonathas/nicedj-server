@@ -57,25 +57,25 @@ export class JwtService {
     }
 
     async verifyAccessToken(token: string): Promise<TokenPayload> {
-        const payload = await this.verifyTypedToken(token, "access");
-        if (
-            typeof payload.userId !== "string" ||
-            typeof payload.username !== "string" ||
-            !payload.username.trim()
-        ) {
+        try {
+            const payload = await this.verifyTypedToken(token, "access");
+            return this.assertAccessPayload(payload);
+        } catch {
             throw new Error("Invalid access token");
         }
-
-        return payload as TokenPayload;
     }
 
     async verifyRefreshToken(token: string): Promise<RefreshTokenPayload> {
-        const payload = await this.verifyTypedToken(token, "refresh");
-        if (typeof payload.userId !== "string" || !payload.userId.trim()) {
+        try {
+            const payload = await this.verifyTypedToken(token, "refresh");
+            if (typeof payload.userId !== "string" || !payload.userId.trim()) {
+                throw new Error("Invalid refresh token");
+            }
+
+            return payload as RefreshTokenPayload;
+        } catch {
             throw new Error("Invalid refresh token");
         }
-
-        return payload as RefreshTokenPayload;
     }
 
     private async verifyTypedToken(
@@ -96,5 +96,20 @@ export class JwtService {
         }
 
         return payload;
+    }
+    private assertAccessPayload(payload: JWTPayload): TokenPayload {
+        if (
+            typeof payload.userId !== "string" ||
+            !payload.userId.trim() ||
+            typeof payload.username !== "string" ||
+            !payload.username.trim()
+        ) {
+            throw new Error("Invalid access token");
+        }
+
+        return {
+            ...payload,
+            tokenType: "access",
+        } as TokenPayload;
     }
 }

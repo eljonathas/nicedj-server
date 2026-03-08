@@ -2,7 +2,7 @@ import { PlaybackState } from "../../domain/entities/PlaybackState";
 import { RoomQueue } from "../../domain/entities/RoomQueue";
 import { VoteSnapshot } from "../../domain/services/VoteSnapshot";
 import type {
-    BunWS,
+    AuthenticatedBunWS,
     PlaylistHead,
     PresenceReleaseResult,
     PublicRoomState,
@@ -12,21 +12,23 @@ import type {
 } from "./types";
 
 export class WsStateStore {
-    private readonly activeSockets = new Set<BunWS>();
-    private readonly userSockets = new Map<string, Set<BunWS>>();
+    private readonly activeSockets = new Set<AuthenticatedBunWS>();
+    private readonly userSockets = new Map<string, Set<AuthenticatedBunWS>>();
     private readonly roomMembers = new Map<string, Map<string, RoomPresenceEntry>>();
     private readonly roomRuntime = new Map<string, RoomRuntime>();
     private readonly pendingDisconnects = new Map<string, ReturnType<typeof setTimeout>>();
 
-    registerSocket(ws: BunWS) {
+    registerSocket(ws: AuthenticatedBunWS) {
         this.activeSockets.add(ws);
 
-        const existing = this.userSockets.get(ws.data.userId) ?? new Set<BunWS>();
+        const existing =
+            this.userSockets.get(ws.data.userId) ??
+            new Set<AuthenticatedBunWS>();
         existing.add(ws);
         this.userSockets.set(ws.data.userId, existing);
     }
 
-    unregisterSocket(ws: BunWS) {
+    unregisterSocket(ws: AuthenticatedBunWS) {
         this.activeSockets.delete(ws);
 
         const existing = this.userSockets.get(ws.data.userId);

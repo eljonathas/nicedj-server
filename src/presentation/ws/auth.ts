@@ -1,5 +1,4 @@
 export const WS_PROTOCOL = "nicedj.v1";
-const WS_AUTH_PROTOCOL_PREFIX = "bearer.";
 
 function parseProtocols(header: string | null) {
     if (!header) {
@@ -12,18 +11,12 @@ function parseProtocols(header: string | null) {
         .filter(Boolean);
 }
 
-export function extractWebSocketToken(protocolHeader: string | null) {
-    for (const protocol of parseProtocols(protocolHeader)) {
-        if (protocol.startsWith(WS_AUTH_PROTOCOL_PREFIX)) {
-            return protocol.slice(WS_AUTH_PROTOCOL_PREFIX.length);
-        }
-    }
-
-    return null;
+export function hasWebSocketProtocol(protocolHeader: string | null) {
+    return parseProtocols(protocolHeader).includes(WS_PROTOCOL);
 }
 
 export function getWebSocketUpgradeHeaders(protocolHeader: string | null) {
-    return parseProtocols(protocolHeader).includes(WS_PROTOCOL)
+    return hasWebSocketProtocol(protocolHeader)
         ? { "Sec-WebSocket-Protocol": WS_PROTOCOL }
         : undefined;
 }

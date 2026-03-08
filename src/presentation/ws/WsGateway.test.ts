@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, mock } from "bun:test";
 import { JwtService } from "../../infra/auth/JwtService";
 import { WsGateway } from "./WsGateway";
-import { WS_PROTOCOL } from "./auth";
 
 function buildCommand(event: string, payload: Record<string, unknown> = {}) {
     return JSON.stringify({
@@ -39,25 +38,72 @@ describe("WsGateway", () => {
         );
     });
 
-    it("rejects refresh tokens during websocket upgrade", async () => {
-        const refreshToken = await jwtService.signRefreshToken({
-            userId: "user-1",
-        });
+    it("accepts websocket upgrades without requiring subprotocol negotiation", async () => {
         const server = {
             upgrade: mock(() => true),
         };
 
         const upgraded = await gateway.authenticateAndUpgrade(
-            new Request("http://localhost/ws", {
-                headers: {
-                    "sec-websocket-protocol": `${WS_PROTOCOL}, bearer.${refreshToken}`,
-                },
-            }),
+            new Request("http://localhost/ws"),
             server as any,
         );
 
-        expect(upgraded).toBeFalse();
-        expect(server.upgrade.mock.calls).toHaveLength(0);
+        expect(upgraded).toBeTrue();
+        expect(server.upgrade.mock.calls).toHaveLength(1);
+    });
+
+    it("rejects commands before websocket authentication", async () => {
+        const socket = {
+            data: {},
+            send: mock(() => {}),
+        } as any;
+
+        await gateway.onMessage(socket, buildCommand("join_room", { roomId: "room-1" }));
+
+        expect(socket.send.mock.calls).toHaveLength(1);
+        expect(socket.send.mock.calls[0]?.[0]).toContain("Authentication required");
+    });
+
+    it("authenticates a websocket connection with an access token", async () => {
+        const socket = {
+            data: {},
+            send: mock(() => {}),
+        } as any;
+        const accessToken = await jwtService.signAccessToken({
+            userId: "user-1",
+            username: "alice",
+        });
+
+        await gateway.onMessage(
+            socket,
+            buildCommand("authenticate", { token: accessToken }),
+        );
+
+        expect(socket.data.userId).toBe("user-1");
+        expect(socket.data.username).toBe("alice");
+        expect(socket.data.authenticated).toBeTrue();
+        expect(socket.send.mock.calls).toHaveLength(1);
+        expect(socket.send.mock.calls[0]?.[0]).toContain("\"authenticate\"");
+    });
+
+    it("rejects refresh tokens during websocket authentication", async () => {
+        const socket = {
+            data: {},
+            send: mock(() => {}),
+            close: mock(() => {}),
+        } as any;
+        const refreshToken = await jwtService.signRefreshToken({
+            userId: "user-1",
+        });
+
+        await gateway.onMessage(
+            socket,
+            buildCommand("authenticate", { token: refreshToken }),
+        );
+
+        expect(socket.send.mock.calls).toHaveLength(1);
+        expect(socket.send.mock.calls[0]?.[0]).toContain("Invalid access token");
+        expect(socket.close.mock.calls).toHaveLength(1);
     });
 
     it("rejects oversized websocket frames", async () => {
@@ -65,6 +111,7 @@ describe("WsGateway", () => {
             data: {
                 userId: "user-1",
                 username: "alice",
+                authenticated: true,
             },
             send: mock(() => {}),
         } as any;
@@ -83,6 +130,7 @@ describe("WsGateway", () => {
             data: {
                 userId: "user-1",
                 username: "alice",
+                authenticated: true,
             },
             send: mock(() => {}),
         } as any;

@@ -3,10 +3,9 @@ import { DrizzleUserRepository } from "../../infra/repositories/DrizzleUserRepos
 import { ProgressionService } from "../../application/services/ProgressionService";
 import type { SendChatMessageUseCase } from "../../application/use-cases/chat/SendChatMessageUseCase";
 import {
-    getRoomAccessContext,
     assertRoomPermission,
+    getRoomAccessContext,
 } from "../shared/roomAccess";
-import { extractWebSocketToken, getWebSocketUpgradeHeaders } from "./auth";
 import { WsCommandService } from "./WsCommandService";
 import {
     createAck,
@@ -17,7 +16,12 @@ import {
 import { WsPublisher } from "./WsPublisher";
 import { WsRoomDataService } from "./WsRoomDataService";
 import { WsStateStore } from "./WsStateStore";
-import type { BunWS, PublicRoomState, WSData } from "./types";
+import type {
+    AuthenticatedBunWS,
+    BunWS,
+    PublicRoomState,
+    WSData,
+} from "./types";
 
 type UpgradeServer = {
     upgrade: (
@@ -35,6 +39,7 @@ type CommandHandler = (
 export { type WSData } from "./types";
 
 type WsGatewayOptions = {
+    authenticationTimeoutMs?: number;
     startTicker?: boolean;
     maxMessageBytes?: number;
     maxMessagesPerWindow?: number;
@@ -45,13 +50,20 @@ export class WsGateway {
     private readonly jwtService: JwtService;
     private readonly state: WsStateStore;
     private readonly commandService: WsCommandService;
+    private readonly authenticationTimeoutMs: number;
     private readonly maxMessageBytes: number;
     private readonly maxMessagesPerWindow: number;
     private readonly messageWindowMs: number;
+    private readonly authenticationTimers = new WeakMap<
+        BunWS,
+        ReturnType<typeof setTimeout>
+    >();
     private readonly messageRateLimiter = new Map<
         string,
         { count: number; resetAt: number }
     >();
+    private readonly socketRateLimitKeys = new WeakMap<BunWS, string>();
+    private nextSocketKey = 0;
     private readonly commandHandlers: Partial<
         Record<ClientCommand, CommandHandler>
     >;
@@ -63,6 +75,7 @@ export class WsGateway {
     ) {
         this.jwtService = jwtService ?? new JwtService();
         this.state = new WsStateStore();
+        this.authenticationTimeoutMs = options.authenticationTimeoutMs ?? 5_000;
         this.maxMessageBytes = options.maxMessageBytes ?? 4_096;
         this.maxMessagesPerWindow = options.maxMessagesPerWindow ?? 40;
         this.messageWindowMs = options.messageWindowMs ?? 10_000;
@@ -85,39 +98,54 @@ export class WsGateway {
 
         this.commandService = commandService;
         this.commandHandlers = {
+            authenticate: (ws, payload, requestId) =>
+                this.handleAuthenticate(
+                    ws,
+                    payload as { token?: string },
+                    requestId,
+                ),
             join_room: (ws, payload, requestId) =>
                 this.commandService.handleJoinRoom(
-                    ws,
+                    this.asAuthenticatedSocket(ws),
                     payload as { roomId: string },
                     requestId,
                 ),
             leave_room: (ws, _payload, requestId) =>
-                this.commandService.handleLeaveRoom(ws, requestId),
+                this.commandService.handleLeaveRoom(
+                    this.asAuthenticatedSocket(ws),
+                    requestId,
+                ),
             send_chat: (ws, payload, requestId) =>
                 this.commandService.handleSendChat(
-                    ws,
+                    this.asAuthenticatedSocket(ws),
                     payload as { content: string },
                     requestId,
                 ),
             join_queue: (ws, _payload, requestId) =>
-                this.commandService.handleJoinQueue(ws, requestId),
+                this.commandService.handleJoinQueue(
+                    this.asAuthenticatedSocket(ws),
+                    requestId,
+                ),
             leave_queue: (ws, _payload, requestId) =>
-                this.commandService.handleLeaveQueue(ws, requestId),
+                this.commandService.handleLeaveQueue(
+                    this.asAuthenticatedSocket(ws),
+                    requestId,
+                ),
             reorder_queue: (ws, payload, requestId) =>
                 this.commandService.handleReorderQueue(
-                    ws,
+                    this.asAuthenticatedSocket(ws),
                     payload as { targetUserId: string; toPosition: number },
                     requestId,
                 ),
             vote: (ws, payload, requestId) =>
                 this.commandService.handleVote(
-                    ws,
+                    this.asAuthenticatedSocket(ws),
                     payload as { type: "woot" | "meh" | "grab" },
                     requestId,
                 ),
             mute_user: (ws, payload, requestId) =>
                 this.commandService.handleMuteUser(
-                    ws,
+                    this.asAuthenticatedSocket(ws),
                     payload as {
                         targetUserId: string;
                         reason?: string;
@@ -127,13 +155,13 @@ export class WsGateway {
                 ),
             kick_user: (ws, payload, requestId) =>
                 this.commandService.handleKickUser(
-                    ws,
+                    this.asAuthenticatedSocket(ws),
                     payload as { targetUserId: string; reason?: string },
                     requestId,
                 ),
             ban_user: (ws, payload, requestId) =>
                 this.commandService.handleBanUser(
-                    ws,
+                    this.asAuthenticatedSocket(ws),
                     payload as {
                         targetUserId: string;
                         reason?: string;
@@ -142,7 +170,10 @@ export class WsGateway {
                     requestId,
                 ),
             clear_chat: (ws, _payload, requestId) =>
-                this.commandService.handleClearChat(ws, requestId),
+                this.commandService.handleClearChat(
+                    this.asAuthenticatedSocket(ws),
+                    requestId,
+                ),
         };
 
         if (options.startTicker !== false) {
@@ -156,38 +187,33 @@ export class WsGateway {
         req: Request,
         server: UpgradeServer,
     ): Promise<boolean> {
-        const protocolHeader = req.headers.get("sec-websocket-protocol");
-        const token = extractWebSocketToken(protocolHeader);
-        if (!token) {
-            return false;
-        }
-
-        try {
-            const payload = await this.jwtService.verifyAccessToken(token);
-            return server.upgrade(req, {
-                headers: getWebSocketUpgradeHeaders(protocolHeader),
-                data: {
-                    userId: payload.userId,
-                    username: payload.username,
-                },
-            });
-        } catch {
-            return false;
-        }
+        return server.upgrade(req, {
+            data: {
+                authenticated: false,
+            },
+        });
     }
 
     onOpen(ws: BunWS) {
-        this.state.registerSocket(ws);
+        this.socketRateLimitKeys.set(ws, `socket-${++this.nextSocketKey}`);
+        this.scheduleAuthenticationTimeout(ws);
         ws.send(
             createAck("connected", "", {
-                userId: ws.data.userId,
-                username: ws.data.username,
+                authenticated: false,
             }),
         );
     }
 
     onClose(ws: BunWS) {
-        void this.commandService.handleSocketClose(ws);
+        this.clearAuthenticationTimeout(ws);
+
+        if (!this.isAuthenticated(ws)) {
+            return;
+        }
+
+        void this.commandService.handleSocketClose(
+            this.asAuthenticatedSocket(ws),
+        );
     }
 
     getPublicRoomState(roomId: string): PublicRoomState {
@@ -203,7 +229,7 @@ export class WsGateway {
             return;
         }
 
-        if (!this.allowMessage(ws.data.userId)) {
+        if (!this.allowMessage(this.getRateLimitKey(ws))) {
             ws.send(createError("Rate limit exceeded"));
             return;
         }
@@ -230,6 +256,13 @@ export class WsGateway {
             return;
         }
 
+        if (!this.isAuthenticated(ws) && command !== "authenticate") {
+            ws.send(
+                createError("Authentication required", parsed.requestId),
+            );
+            return;
+        }
+
         const handler = this.commandHandlers[command];
         if (!handler) {
             ws.send(
@@ -245,6 +278,47 @@ export class WsGateway {
         }
     }
 
+    private async handleAuthenticate(
+        ws: BunWS,
+        payload: { token?: string },
+        requestId?: string,
+    ) {
+        if (this.isAuthenticated(ws)) {
+            ws.send(
+                createAck("authenticate", requestId || "", {
+                    userId: ws.data.userId,
+                    username: ws.data.username,
+                }),
+            );
+            return;
+        }
+
+        const token =
+            typeof payload?.token === "string" ? payload.token.trim() : "";
+        if (!token) {
+            ws.send(createError("Token is required", requestId));
+            return;
+        }
+
+        try {
+            const validated = await this.jwtService.verifyAccessToken(token);
+            ws.data.userId = validated.userId;
+            ws.data.username = validated.username;
+            ws.data.authenticated = true;
+            this.state.registerSocket(this.asAuthenticatedSocket(ws));
+            this.clearAuthenticationTimeout(ws);
+            ws.send(
+                createAck("authenticate", requestId || "", {
+                    userId: validated.userId,
+                    username: validated.username,
+                }),
+            );
+        } catch {
+            ws.send(createError("Invalid access token", requestId));
+            ws.close(4401, "Unauthorized");
+        }
+    }
+
     private resolveDisconnectGraceMs() {
         const configured = Number(
             process.env.WS_DISCONNECT_GRACE_MS ?? "15000",
@@ -256,10 +330,10 @@ export class WsGateway {
         return Math.max(3000, configured);
     }
 
-    private allowMessage(userId: string, now = Date.now()) {
-        const existing = this.messageRateLimiter.get(userId);
+    private allowMessage(rateLimitKey: string, now = Date.now()) {
+        const existing = this.messageRateLimiter.get(rateLimitKey);
         if (!existing || existing.resetAt <= now) {
-            this.messageRateLimiter.set(userId, {
+            this.messageRateLimiter.set(rateLimitKey, {
                 count: 1,
                 resetAt: now + this.messageWindowMs,
             });
@@ -272,5 +346,48 @@ export class WsGateway {
 
         existing.count += 1;
         return true;
+    }
+
+    private getRateLimitKey(ws: BunWS) {
+        if (ws.data.userId) {
+            return ws.data.userId;
+        }
+
+        return this.socketRateLimitKeys.get(ws) ?? `socket-anonymous`;
+    }
+
+    private isAuthenticated(ws: BunWS) {
+        return Boolean(
+            ws.data.authenticated && ws.data.userId && ws.data.username,
+        );
+    }
+
+    private asAuthenticatedSocket(ws: BunWS): AuthenticatedBunWS {
+        if (!this.isAuthenticated(ws)) {
+            throw new Error("Authentication required");
+        }
+
+        return ws as AuthenticatedBunWS;
+    }
+
+    private scheduleAuthenticationTimeout(ws: BunWS) {
+        const timeout = setTimeout(() => {
+            this.authenticationTimers.delete(ws);
+            if (!this.isAuthenticated(ws)) {
+                ws.close(4401, "Authentication timeout");
+            }
+        }, this.authenticationTimeoutMs);
+
+        this.authenticationTimers.set(ws, timeout);
+    }
+
+    private clearAuthenticationTimeout(ws: BunWS) {
+        const timeout = this.authenticationTimers.get(ws);
+        if (!timeout) {
+            return;
+        }
+
+        clearTimeout(timeout);
+        this.authenticationTimers.delete(ws);
     }
 }

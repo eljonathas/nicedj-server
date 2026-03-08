@@ -161,7 +161,10 @@ app.get('/health', (c) => c.json({ status: 'ok', version: 'v1', timestamp: new D
 const port = Number(process.env.PORT) || 3000;
 
 type UpgradeServer = {
-    upgrade: (req: Request, options: { data: WSData }) => boolean;
+    upgrade: (
+        req: Request,
+        options: { headers?: Record<string, string>; data: WSData },
+    ) => boolean;
 };
 
 export async function handleRequest(req: Request, server: UpgradeServer) {
@@ -171,7 +174,7 @@ export async function handleRequest(req: Request, server: UpgradeServer) {
         const upgraded = await wsGateway.authenticateAndUpgrade(req, server);
 
         if (upgraded) {
-            return new Response(null, { status: 200 });
+            return;
         }
 
         return new Response("Unauthorized", { status: 401 });

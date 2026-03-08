@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { SignJWT } from "jose";
 import { JwtService } from "./JwtService";
 
 describe("JwtService", () => {
     const service = new JwtService("audit-secret");
+    const legacySecret = new TextEncoder().encode("audit-secret");
 
     it("accepts access tokens for resource authentication", async () => {
         const token = await service.signAccessToken({
@@ -36,5 +38,20 @@ describe("JwtService", () => {
 
         expect(payload.userId).toBe("user-1");
         expect(payload.tokenType).toBe("refresh");
+    });
+
+    it("rejects legacy access tokens without the required claims", async () => {
+        const token = await new SignJWT({
+            userId: "user-1",
+            username: "alice",
+        })
+            .setProtectedHeader({ alg: "HS256" })
+            .setIssuedAt()
+            .setExpirationTime("15m")
+            .sign(legacySecret);
+
+        await expect(service.verifyAccessToken(token)).rejects.toThrow(
+            "Invalid access token",
+        );
     });
 });

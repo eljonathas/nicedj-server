@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Hono } from "hono";
+import { SignJWT } from "jose";
 import { JwtService } from "../../../infra/auth/JwtService";
 import { authMiddleware } from "./authMiddleware";
 
 describe("authMiddleware", () => {
     const jwtService = new JwtService("middleware-secret");
+    const legacySecret = new TextEncoder().encode("middleware-secret");
     let app: Hono;
 
     beforeEach(() => {
@@ -46,6 +48,28 @@ describe("authMiddleware", () => {
         const response = await app.request("http://localhost/private", {
             headers: {
                 Authorization: `Bearer ${refreshToken}`,
+            },
+        });
+
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({
+            error: "Invalid or expired token",
+        });
+    });
+
+    it("rejects legacy access tokens without the required claims", async () => {
+        const accessToken = await new SignJWT({
+            userId: "user-1",
+            username: "alice",
+        })
+            .setProtectedHeader({ alg: "HS256" })
+            .setIssuedAt()
+            .setExpirationTime("15m")
+            .sign(legacySecret);
+
+        const response = await app.request("http://localhost/private", {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
             },
         });
 
