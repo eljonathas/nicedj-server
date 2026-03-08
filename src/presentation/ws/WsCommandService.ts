@@ -141,15 +141,21 @@ export class WsCommandService {
             joinedPresence = this.state.addPresence(nextRoomId, ws.data.userId, profile);
         }
 
+        const runtimeSnapshot = await this.roomData.buildRoomSnapshot(
+            nextRoomId,
+            this.state.getRoomMembers(nextRoomId),
+            this.state.getRoomRuntime(nextRoomId),
+        );
+        const clientVote = this.state.getRoomRuntime(nextRoomId).votes.getUserVote(ws.data.userId)?.type ?? null;
+
         ws.send(createAck("join_room", requestId || "", { roomId: nextRoomId }));
         ws.send(
             createEvent(
                 "room_state_snapshot",
-                await this.roomData.buildRoomSnapshot(
-                    nextRoomId,
-                    this.state.getRoomMembers(nextRoomId),
-                    this.state.getRoomRuntime(nextRoomId),
-                ),
+                {
+                    ...runtimeSnapshot,
+                    clientVote,
+                }
             ),
         );
 

@@ -126,6 +126,7 @@ export interface RoomStateSnapshotPayload {
     queueLocked?: boolean;
     playback: PlaybackSyncPayload | null;
     votes: { woots: number; mehs: number; grabs: number; wootUserIds: string[] };
+    clientVote?: "woot" | "grab" | "meh" | null;
 }
 
 export interface UserPresencePayload {
