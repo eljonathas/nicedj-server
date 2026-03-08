@@ -1,8 +1,6 @@
 import type { Context, Next } from "hono";
 import { JwtService } from "../../../infra/auth/JwtService";
 
-const jwtService = new JwtService();
-
 export type AuthenticatedRequestUser = {
   userId: string;
   username: string;
@@ -21,6 +19,10 @@ function applyAuthenticatedUser(c: Context, user: AuthenticatedRequestUser) {
   c.set("userId", user.userId);
   c.set("username", user.username);
   return user;
+}
+
+function getJwtService() {
+  return new JwtService();
 }
 
 export async function resolveAuthenticatedUser(
@@ -42,7 +44,7 @@ export async function resolveAuthenticatedUser(
   }
 
   try {
-    const payload = await jwtService.verifyToken(token);
+    const payload = await getJwtService().verifyAccessToken(token);
     return applyAuthenticatedUser(c, {
       userId: payload.userId,
       username: payload.username,

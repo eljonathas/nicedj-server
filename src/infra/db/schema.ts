@@ -147,6 +147,16 @@ export const transactionsTable = pgTable("transactions", {
     index("transactions_user_idx").on(t.userId, t.createdAt),
 ]);
 
+export const progressionCooldownsTable = pgTable("progression_cooldowns", {
+    id: varchar("id", { length: 512 }).primaryKey(),
+    userId: varchar("user_id", { length: 36 }).references(() => usersTable.id).notNull(),
+    uniqueKey: varchar("unique_key", { length: 255 }).notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+    index("progression_cooldowns_user_idx").on(t.userId, t.expiresAt),
+]);
+
 export const bansTable = pgTable("bans", {
     id: varchar("id", { length: 36 }).primaryKey(),
     roomId: varchar("room_id", { length: 36 }).references(() => roomsTable.id).notNull(),

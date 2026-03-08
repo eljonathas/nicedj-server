@@ -6,6 +6,7 @@ import {
     badgesTable,
     walletsTable,
 } from "./schema";
+import { resolveSeedAdminConfig } from "../config/runtime";
 
 async function seed() {
     if (process.env.NODE_ENV === "production") {
@@ -14,13 +15,16 @@ async function seed() {
 
     console.log("🌱 Seeding database...");
 
-    // Admin user (password: admin123)
-    const adminPasswordHash = await Bun.password.hash("admin123", { algorithm: "bcrypt", cost: 10 });
+    const admin = resolveSeedAdminConfig(process.env);
+    const adminPasswordHash = await Bun.password.hash(admin.password, {
+        algorithm: "bcrypt",
+        cost: 10,
+    });
 
     await db.insert(usersTable).values({
         id: "admin-uuid-001",
         username: "admin",
-        email: "admin@nicedj.com",
+        email: admin.email,
         passwordHash: adminPasswordHash,
         avatar: "base01",
         level: 50,

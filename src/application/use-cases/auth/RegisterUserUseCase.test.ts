@@ -49,7 +49,7 @@ describe("RegisterUserUseCase", () => {
                 email: "existing@test.com",
                 password: "secret123",
             }),
-        ).rejects.toThrow(ConflictError);
+        ).rejects.toThrow("Registration is unavailable");
         expect((mockUserRepository.save as any).mock.calls.length).toBe(0);
     });
 
@@ -69,7 +69,7 @@ describe("RegisterUserUseCase", () => {
                 email: "newdj@test.com",
                 password: "secret123",
             }),
-        ).rejects.toThrow(ConflictError);
+        ).rejects.toThrow("Registration is unavailable");
         expect((mockUserRepository.save as any).mock.calls.length).toBe(0);
     });
 });

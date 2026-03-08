@@ -36,6 +36,11 @@ describe("WsCommandService", () => {
             })),
         };
         roomData = {
+            getRoomRecord: mock(async () => ({
+                ownerId: "owner-1",
+                queueLocked: false,
+                capacity: 50,
+            })),
             getUserPresenceProfile: mock(async () => ({
                 username: "alice",
                 avatar: "/avatar.png",
@@ -115,5 +120,39 @@ describe("WsCommandService", () => {
             content: "hello",
         });
         expect(publisher.publishToRoom.mock.calls[0]?.[0]).toBe("room-1");
+    });
+
+    it("rejects joins when the room is already at capacity", async () => {
+        (
+            roomData.getRoomRecord as ReturnType<typeof mock>
+        ).mockResolvedValueOnce({
+            ownerId: "owner-1",
+            queueLocked: false,
+            capacity: 1,
+        });
+        state.addPresence("room-1", "resident-1", {
+            username: "resident",
+            avatar: "/resident.png",
+            role: "user",
+            platformRole: "none",
+        });
+
+        const socket = {
+            data: {
+                userId: "user-1",
+                username: "alice",
+            },
+            send: mock(() => { }),
+            subscribe: mock(() => { }),
+            unsubscribe: mock(() => { }),
+        } as any;
+
+        await service.handleJoinRoom(socket, { roomId: "room-1" }, "req-3");
+
+        expect(socket.data.roomId).toBeUndefined();
+        expect(socket.subscribe.mock.calls).toHaveLength(0);
+        expect(socket.send.mock.calls[0]?.[0]).toContain(
+            "Room is at full capacity",
+        );
     });
 });

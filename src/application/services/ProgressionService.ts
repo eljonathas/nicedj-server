@@ -1,7 +1,12 @@
-import { XpCooldownTracker } from "../../domain/services/XpCooldownTracker";
+import { User } from "../../domain/entities/User";
 import type { IUserRepository } from "../../domain/repositories/IUserRepository";
 import { db } from "../../infra/db";
-import { transactionsTable, walletsTable } from "../../infra/db/schema";
+import {
+    progressionCooldownsTable,
+    transactionsTable,
+    usersTable,
+    walletsTable,
+} from "../../infra/db/schema";
 import { eq } from "drizzle-orm";
 
 export const XP_REWARDS = {
@@ -48,76 +53,95 @@ type WalletSnapshot = {
     diamonds: number;
 };
 
-export interface ProgressionWalletGateway {
-    credit(
-        userId: string,
+export interface ProgressionPersistenceGateway {
+    persist(
+        user: User,
         payload: {
             action: ProgressionAction;
             coinsGained: number;
             levelUpCoinsGained: number;
-            level: number;
         },
     ): Promise<WalletSnapshot>;
 }
 
-class DbProgressionWalletGateway implements ProgressionWalletGateway {
-    async credit(
+export interface ProgressionCooldownGateway {
+    acquire(
         userId: string,
+        uniqueKey: string,
+        cooldownMs: number,
+    ): Promise<boolean>;
+}
+
+class DbProgressionPersistenceGateway implements ProgressionPersistenceGateway {
+    async persist(
+        user: User,
         payload: {
             action: ProgressionAction;
             coinsGained: number;
             levelUpCoinsGained: number;
-            level: number;
         },
     ): Promise<WalletSnapshot> {
-        const wallet = await this.ensureWallet(userId);
-        const coins = wallet.balance + payload.coinsGained;
+        return db.transaction(async (tx) => {
+            await tx
+                .update(usersTable)
+                .set({
+                    level: user.level,
+                    xp: user.xp,
+                    updatedAt: new Date(),
+                })
+                .where(eq(usersTable.id, user.id));
 
-        if (payload.coinsGained > 0) {
-            await db
-                .update(walletsTable)
-                .set({ balance: coins, updatedAt: new Date() })
-                .where(eq(walletsTable.userId, userId));
+            const wallet = await this.ensureWallet(tx, user.id);
+            const coins = wallet.balance + payload.coinsGained;
 
-            await db.insert(transactionsTable).values({
-                id: crypto.randomUUID(),
-                idempotencyKey: crypto.randomUUID(),
-                userId,
-                type: "reward",
-                amount: payload.coinsGained,
-                description: this.buildRewardDescription(
-                    payload.action,
-                    payload.coinsGained - payload.levelUpCoinsGained,
-                    payload.levelUpCoinsGained,
-                    payload.level,
-                ),
-            });
-        }
+            if (payload.coinsGained > 0) {
+                await tx
+                    .update(walletsTable)
+                    .set({ balance: coins, updatedAt: new Date() })
+                    .where(eq(walletsTable.userId, user.id));
 
-        return {
-            coins,
-            diamonds: wallet.diamonds,
-        };
+                await tx.insert(transactionsTable).values({
+                    id: crypto.randomUUID(),
+                    idempotencyKey: crypto.randomUUID(),
+                    userId: user.id,
+                    type: "reward",
+                    amount: payload.coinsGained,
+                    description: this.buildRewardDescription(
+                        payload.action,
+                        payload.coinsGained - payload.levelUpCoinsGained,
+                        payload.levelUpCoinsGained,
+                        user.level,
+                    ),
+                });
+            }
+
+            return {
+                coins,
+                diamonds: wallet.diamonds,
+            };
+        });
     }
 
-    private async ensureWallet(userId: string) {
-        const wallets = await db
+    private async ensureWallet(tx: any, userId: string) {
+        await tx
+            .insert(walletsTable)
+            .values({
+                userId,
+                balance: STARTER_COINS,
+                diamonds: 0,
+                updatedAt: new Date(),
+            })
+            .onConflictDoNothing();
+
+        const wallets = await tx
             .select()
             .from(walletsTable)
             .where(eq(walletsTable.userId, userId));
-
-        if (wallets[0]) {
-            return wallets[0];
+        const wallet = wallets[0];
+        if (!wallet) {
+            throw new Error("Wallet not found");
         }
 
-        const wallet = {
-            userId,
-            balance: STARTER_COINS,
-            diamonds: 0,
-            updatedAt: new Date(),
-        };
-
-        await db.insert(walletsTable).values(wallet);
         return wallet;
     }
 
@@ -139,12 +163,53 @@ class DbProgressionWalletGateway implements ProgressionWalletGateway {
     }
 }
 
-export class ProgressionService {
-    private cooldownTrackers = new Map<number, XpCooldownTracker>();
+class DbProgressionCooldownGateway implements ProgressionCooldownGateway {
+    async acquire(userId: string, uniqueKey: string, cooldownMs: number) {
+        const now = new Date();
+        const expiresAt = new Date(now.getTime() + cooldownMs);
+        const cooldownKey = `${userId}:${uniqueKey}`;
 
+        return db.transaction(async (tx) => {
+            const existing = await tx
+                .select()
+                .from(progressionCooldownsTable)
+                .where(eq(progressionCooldownsTable.id, cooldownKey))
+                .for("update");
+
+            const current = existing[0];
+            if (!current) {
+                await tx.insert(progressionCooldownsTable).values({
+                    id: cooldownKey,
+                    userId,
+                    uniqueKey,
+                    expiresAt,
+                    updatedAt: now,
+                });
+                return true;
+            }
+
+            if (current.expiresAt > now) {
+                return false;
+            }
+
+            await tx
+                .update(progressionCooldownsTable)
+                .set({
+                    expiresAt,
+                    updatedAt: now,
+                })
+                .where(eq(progressionCooldownsTable.id, cooldownKey));
+
+            return true;
+        });
+    }
+}
+
+export class ProgressionService {
     constructor(
         private userRepository: IUserRepository,
-        private walletGateway: ProgressionWalletGateway = new DbProgressionWalletGateway(),
+        private persistenceGateway: ProgressionPersistenceGateway = new DbProgressionPersistenceGateway(),
+        private cooldownGateway: ProgressionCooldownGateway = new DbProgressionCooldownGateway(),
     ) {}
 
     async awardXp(
@@ -164,15 +229,15 @@ export class ProgressionService {
             return null;
         }
 
-        const trackerKey = options.uniqueKey
-            ? `${userId}:${options.uniqueKey}`
-            : null;
-        const tracker = trackerKey
-            ? this.getCooldownTracker(options.cooldownMs ?? 600000)
-            : null;
-
-        if (tracker && trackerKey && !tracker.canGainXp(trackerKey)) {
-            return null;
+        if (options.uniqueKey) {
+            const acquired = await this.cooldownGateway.acquire(
+                userId,
+                options.uniqueKey,
+                options.cooldownMs ?? 600000,
+            );
+            if (!acquired) {
+                return null;
+            }
         }
 
         const previousLevel = user.level;
@@ -181,19 +246,13 @@ export class ProgressionService {
             previousLevel,
             user.level,
         );
-        await this.userRepository.update(user);
 
         const coinsGained = baseCoinsGained + levelUpCoinsGained;
-        const wallet = await this.walletGateway.credit(userId, {
+        const wallet = await this.persistenceGateway.persist(user, {
             action,
             coinsGained,
             levelUpCoinsGained,
-            level: user.level,
         });
-
-        if (tracker && trackerKey) {
-            tracker.recordXpGain(trackerKey);
-        }
 
         return {
             userId,
@@ -208,17 +267,6 @@ export class ProgressionService {
             coins: wallet.coins,
             diamonds: wallet.diamonds,
         };
-    }
-
-    private getCooldownTracker(cooldownMs: number) {
-        const existing = this.cooldownTrackers.get(cooldownMs);
-        if (existing) {
-            return existing;
-        }
-
-        const tracker = new XpCooldownTracker(cooldownMs);
-        this.cooldownTrackers.set(cooldownMs, tracker);
-        return tracker;
     }
 
     private getLevelUpBonus(previousLevel: number, nextLevel: number) {

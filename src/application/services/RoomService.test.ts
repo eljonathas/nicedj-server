@@ -10,7 +10,6 @@ describe("RoomService", () => {
     let roomAccessRepository: RoomAccessRepository;
     let roomAccessService: Pick<RoomAccessService, "getContext">;
     let createRoomUseCase: { execute: ReturnType<typeof mock> };
-    let joinRoomUseCase: { execute: ReturnType<typeof mock> };
     let service: RoomService;
 
     beforeEach(() => {
@@ -43,16 +42,11 @@ describe("RoomService", () => {
                 ownerId: input.ownerId,
             })),
         };
-        joinRoomUseCase = {
-            execute: mock(async () => {}),
-        };
-
         service = new RoomService(
             roomQueryRepository,
             roomAccessService as RoomAccessService,
             roomAccessRepository,
             createRoomUseCase,
-            joinRoomUseCase,
         );
     });
 
@@ -79,8 +73,5 @@ describe("RoomService", () => {
             (roomAccessService.getContext as ReturnType<typeof mock>).mock
                 .calls[0],
         ).toEqual(["user-1", "room-1"]);
-        expect(
-            (joinRoomUseCase.execute as ReturnType<typeof mock>).mock.calls[0],
-        ).toEqual([{ roomId: "room-1", userId: "user-1" }]);
     });
 });

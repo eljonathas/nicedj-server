@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, mock } from "bun:test";
 import { User } from "../../domain/entities/User";
 import { type IUserRepository } from "../../domain/repositories/IUserRepository";
 import {
+    type ProgressionCooldownGateway,
+    type ProgressionPersistenceGateway,
     ProgressionService,
-    type ProgressionWalletGateway,
 } from "./ProgressionService";
 
 describe("ProgressionService", () => {
@@ -11,7 +12,8 @@ describe("ProgressionService", () => {
     let service: ProgressionService;
     let savedUser: User;
     let coins = 200;
-    let walletGateway: ProgressionWalletGateway;
+    let persistenceGateway: ProgressionPersistenceGateway;
+    let cooldownGateway: ProgressionCooldownGateway;
 
     beforeEach(async () => {
         savedUser = await User.create({
@@ -25,13 +27,12 @@ describe("ProgressionService", () => {
             findByEmail: mock(async () => null),
             findByUsername: mock(async () => null),
             save: mock(async () => {}),
-            update: mock(async (user: User) => {
-                savedUser = user;
-            }),
+            update: mock(async () => {}),
         };
 
-        walletGateway = {
-            credit: mock(async (_userId, payload) => {
+        persistenceGateway = {
+            persist: mock(async (user, payload) => {
+                savedUser = user;
                 coins += payload.coinsGained;
                 return {
                     coins,
@@ -40,7 +41,15 @@ describe("ProgressionService", () => {
             }),
         };
 
-        service = new ProgressionService(repository, walletGateway);
+        cooldownGateway = {
+            acquire: mock(async () => true),
+        };
+
+        service = new ProgressionService(
+            repository,
+            persistenceGateway,
+            cooldownGateway,
+        );
     });
 
     it("should award xp and keep the new total", async () => {
@@ -55,6 +64,7 @@ describe("ProgressionService", () => {
         expect(update?.xp).toBe(8);
         expect(update?.level).toBe(1);
         expect(update?.coins).toBe(204);
+        expect((repository.update as ReturnType<typeof mock>).mock.calls).toHaveLength(0);
     });
 
     it("should level up the user when crossing the threshold", async () => {
@@ -71,6 +81,10 @@ describe("ProgressionService", () => {
     });
 
     it("should not grant the same unique action twice inside the cooldown", async () => {
+        (
+            cooldownGateway.acquire as ReturnType<typeof mock>
+        ).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
         const first = await service.awardXp(savedUser.id, "vote_grab", {
             uniqueKey: "vote:grab:track-1",
             cooldownMs: 60000,
@@ -82,5 +96,16 @@ describe("ProgressionService", () => {
 
         expect(first?.xp).toBe(3);
         expect(second).toBeNull();
+    });
+
+    it("delegates cooldown acquisition to the shared gateway", async () => {
+        await service.awardXp(savedUser.id, "vote_woot", {
+            uniqueKey: "vote:woot:track-1",
+            cooldownMs: 30_000,
+        });
+
+        expect(
+            (cooldownGateway.acquire as ReturnType<typeof mock>).mock.calls[0],
+        ).toEqual([savedUser.id, "vote:woot:track-1", 30_000]);
     });
 });

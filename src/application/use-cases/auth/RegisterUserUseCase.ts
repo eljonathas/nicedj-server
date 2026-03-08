@@ -19,6 +19,9 @@ export interface RegisterUserResponse {
 }
 
 export class RegisterUserUseCase {
+    private static readonly CONFLICT_MESSAGE =
+        "Registration is unavailable";
+
     constructor(private userRepository: IUserRepository) {}
 
     async execute(request: RegisterUserRequest): Promise<RegisterUserResponse> {
@@ -26,14 +29,14 @@ export class RegisterUserUseCase {
             request.email,
         );
         if (existingEmail) {
-            throw new ConflictError("Email already in use");
+            throw new ConflictError(RegisterUserUseCase.CONFLICT_MESSAGE);
         }
 
         const existingUsername = await this.userRepository.findByUsername(
             request.username,
         );
         if (existingUsername) {
-            throw new ConflictError("Username already in use");
+            throw new ConflictError(RegisterUserUseCase.CONFLICT_MESSAGE);
         }
 
         const user = await User.create({

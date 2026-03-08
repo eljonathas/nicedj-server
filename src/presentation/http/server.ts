@@ -13,7 +13,6 @@ import { LoginUseCase } from '../../application/use-cases/auth/LoginUseCase';
 import { RegisterUserUseCase } from '../../application/use-cases/auth/RegisterUserUseCase';
 import { SendChatMessageUseCase } from '../../application/use-cases/chat/SendChatMessageUseCase';
 import { CreateRoomUseCase } from '../../application/use-cases/rooms/CreateRoomUseCase';
-import { JoinRoomUseCase } from '../../application/use-cases/rooms/JoinRoomUseCase';
 import { JwtService } from '../../infra/auth/JwtService';
 import { AvatarCatalogService } from '../../infra/catalog/AvatarCatalogService';
 import { MediaResolverService } from '../../infra/media/MediaResolverService';
@@ -31,6 +30,11 @@ import { SocialController } from './controllers/SocialController';
 import { UserController } from './controllers/UserController';
 import { ChatController } from './controllers/ChatController';
 import { authMiddleware } from './middleware/authMiddleware';
+import {
+    createRateLimitMiddleware,
+    getClientIp,
+    InMemoryRateLimiter,
+} from './middleware/rateLimitMiddleware';
 import { WsGateway } from '../ws/WsGateway';
 import { DrizzleRoomRepository } from '../../infra/repositories/DrizzleRoomRepository';
 import { DrizzleSocialRepository } from '../../infra/repositories/DrizzleSocialRepository';
@@ -42,6 +46,21 @@ import type { WSData } from '../ws/WsGateway';
 const app = new Hono();
 
 app.use('*', cors());
+
+const publicRateLimiter = new InMemoryRateLimiter();
+const authenticatedRateLimiter = new InMemoryRateLimiter();
+const authRateLimit = createRateLimitMiddleware({
+    limiter: publicRateLimiter,
+    limit: 5,
+    windowMs: 60_000,
+    key: (c) => `${c.req.path}:${getClientIp(c)}`,
+});
+const mediaRateLimit = createRateLimitMiddleware({
+    limiter: authenticatedRateLimiter,
+    limit: 12,
+    windowMs: 60_000,
+    key: (c) => `${c.req.path}:${c.get("userId") as string}`,
+});
 
 const roomRepository = new DrizzleRoomRepository();
 const userRepository = new DrizzleUserRepository();
@@ -60,14 +79,12 @@ const registerUserUseCase = new RegisterUserUseCase(userRepository);
 const loginUseCase = new LoginUseCase(userRepository, jwtService);
 const getCurrentUserUseCase = new GetCurrentUserUseCase(userRepository);
 const createRoomUseCase = new CreateRoomUseCase(roomRepository, userRepository);
-const joinRoomUseCase = new JoinRoomUseCase(roomRepository, userRepository);
 const roomAccessService = new RoomAccessService(roomAccessRepository);
 const roomService = new RoomService(
     roomQueryRepository,
     roomAccessService,
     roomAccessRepository,
     createRoomUseCase,
-    joinRoomUseCase
 );
 const sendChatUseCase = new SendChatMessageUseCase(roomRepository, userRepository);
 const wsGateway = new WsGateway(sendChatUseCase);
@@ -89,8 +106,8 @@ const chatController = new ChatController(new ChatService(chatRepository, roomAc
 const roomController = new RoomController(roomService, wsGateway);
 
 // Public routes
-app.post('/api/auth/register', (c) => authController.register(c));
-app.post('/api/auth/login', (c) => authController.login(c));
+app.post('/api/auth/register', authRateLimit, (c) => authController.register(c));
+app.post('/api/auth/login', authRateLimit, (c) => authController.login(c));
 app.get('/api/rooms', (c) => roomController.list(c));
 app.get('/api/rooms/:slug', (c) => roomController.getBySlug(c));
 app.get('/api/badges', (c) => userController.listAllBadges(c));
@@ -105,12 +122,12 @@ app.post('/api/rooms/join', authMiddleware, (c) => roomController.join(c));
 
 // Protected routes — Playlists
 app.get('/api/playlists', authMiddleware, (c) => playlistController.list(c));
-app.get('/api/media/search', authMiddleware, (c) => mediaController.search(c));
+app.get('/api/media/search', authMiddleware, mediaRateLimit, (c) => mediaController.search(c));
 app.post('/api/playlists', authMiddleware, (c) => playlistController.create(c));
 app.put('/api/playlists/:id', authMiddleware, (c) => playlistController.update(c));
 app.delete('/api/playlists/:id', authMiddleware, (c) => playlistController.remove(c));
 app.get('/api/playlists/:id/tracks', authMiddleware, (c) => playlistController.getTracks(c));
-app.post('/api/playlists/:id/tracks', authMiddleware, (c) => playlistController.addTrack(c));
+app.post('/api/playlists/:id/tracks', authMiddleware, mediaRateLimit, (c) => playlistController.addTrack(c));
 app.put('/api/playlists/:id/tracks/reorder', authMiddleware, (c) => playlistController.reorderTracks(c));
 app.delete('/api/playlists/:id/tracks/:trackId', authMiddleware, (c) => playlistController.removeTrack(c));
 

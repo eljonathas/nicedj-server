@@ -34,10 +34,24 @@ type CommandHandler = (
 
 export { type WSData } from "./types";
 
+type WsGatewayOptions = {
+    startTicker?: boolean;
+    maxMessageBytes?: number;
+    maxMessagesPerWindow?: number;
+    messageWindowMs?: number;
+};
+
 export class WsGateway {
     private readonly jwtService: JwtService;
     private readonly state: WsStateStore;
     private readonly commandService: WsCommandService;
+    private readonly maxMessageBytes: number;
+    private readonly maxMessagesPerWindow: number;
+    private readonly messageWindowMs: number;
+    private readonly messageRateLimiter = new Map<
+        string,
+        { count: number; resetAt: number }
+    >();
     private readonly commandHandlers: Partial<
         Record<ClientCommand, CommandHandler>
     >;
@@ -45,9 +59,13 @@ export class WsGateway {
     constructor(
         sendChatMessageUseCase: SendChatMessageUseCase,
         jwtService?: JwtService,
+        options: WsGatewayOptions = {},
     ) {
         this.jwtService = jwtService ?? new JwtService();
         this.state = new WsStateStore();
+        this.maxMessageBytes = options.maxMessageBytes ?? 4_096;
+        this.maxMessagesPerWindow = options.maxMessagesPerWindow ?? 40;
+        this.messageWindowMs = options.messageWindowMs ?? 10_000;
 
         const publisher = new WsPublisher(this.state);
         const commandService = new WsCommandService({
@@ -127,9 +145,11 @@ export class WsGateway {
                 this.commandService.handleClearChat(ws, requestId),
         };
 
-        setInterval(() => {
-            void this.commandService.tickRooms();
-        }, 1000);
+        if (options.startTicker !== false) {
+            setInterval(() => {
+                void this.commandService.tickRooms();
+            }, 1000);
+        }
     }
 
     async authenticateAndUpgrade(
@@ -143,7 +163,7 @@ export class WsGateway {
         }
 
         try {
-            const payload = await this.jwtService.verifyToken(token);
+            const payload = await this.jwtService.verifyAccessToken(token);
             return server.upgrade(req, {
                 headers: getWebSocketUpgradeHeaders(protocolHeader),
                 data: {
@@ -176,6 +196,17 @@ export class WsGateway {
 
     async onMessage(ws: BunWS, raw: string | Buffer) {
         const message = typeof raw === "string" ? raw : raw.toString();
+        const messageSize = Buffer.byteLength(message, "utf8");
+
+        if (messageSize > this.maxMessageBytes) {
+            ws.send(createError("Message too large"));
+            return;
+        }
+
+        if (!this.allowMessage(ws.data.userId)) {
+            ws.send(createError("Rate limit exceeded"));
+            return;
+        }
 
         let parsed: WsMessage;
         try {
@@ -223,5 +254,23 @@ export class WsGateway {
         }
 
         return Math.max(3000, configured);
+    }
+
+    private allowMessage(userId: string, now = Date.now()) {
+        const existing = this.messageRateLimiter.get(userId);
+        if (!existing || existing.resetAt <= now) {
+            this.messageRateLimiter.set(userId, {
+                count: 1,
+                resetAt: now + this.messageWindowMs,
+            });
+            return true;
+        }
+
+        if (existing.count >= this.maxMessagesPerWindow) {
+            return false;
+        }
+
+        existing.count += 1;
+        return true;
     }
 }

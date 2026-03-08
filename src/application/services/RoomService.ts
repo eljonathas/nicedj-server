@@ -1,5 +1,4 @@
 import type { CreateRoomUseCase } from "../use-cases/rooms/CreateRoomUseCase";
-import type { JoinRoomUseCase } from "../use-cases/rooms/JoinRoomUseCase";
 import type { RoomQueryRepository } from "../ports/RoomQueryRepository";
 import type { RoomAccessRepository } from "../ports/RoomAccessRepository";
 import { NotFoundError } from "../errors/ApplicationError";
@@ -11,7 +10,6 @@ export class RoomService {
         private readonly roomAccessService: RoomAccessService,
         private readonly roomAccessRepository: RoomAccessRepository,
         private readonly createRoomUseCase: Pick<CreateRoomUseCase, "execute">,
-        private readonly joinRoomUseCase: Pick<JoinRoomUseCase, "execute">,
     ) {}
 
     listRooms(userId?: string | null) {
@@ -50,6 +48,5 @@ export class RoomService {
 
     async joinRoom(input: { roomId: string; userId: string }) {
         await this.roomAccessService.getContext(input.userId, input.roomId);
-        await this.joinRoomUseCase.execute(input);
     }
 }

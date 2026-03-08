@@ -79,10 +79,24 @@ export class WsCommandService {
             return;
         }
 
-        await this.roomAccess.getRoomAccessContext(ws.data.userId, payload.roomId);
-
         const previousRoomId = ws.data.roomId;
         const nextRoomId = payload.roomId;
+        const joiningSameRoom = previousRoomId === nextRoomId;
+        const existingMembers = this.state.getRoomMembers(nextRoomId);
+        const alreadyPresent = existingMembers?.has(ws.data.userId) ?? false;
+
+        await this.roomAccess.getRoomAccessContext(ws.data.userId, nextRoomId);
+
+        if (!joiningSameRoom && !alreadyPresent) {
+            const room = await this.roomData.getRoomRecord(nextRoomId);
+            const activeUsersCount = existingMembers?.size ?? 0;
+
+            if (activeUsersCount >= room.capacity) {
+                ws.send(createError("Room is at full capacity", requestId));
+                return;
+            }
+        }
+
         this.state.cancelPendingDisconnect(nextRoomId, ws.data.userId);
 
         if (previousRoomId && previousRoomId !== nextRoomId) {
@@ -112,7 +126,6 @@ export class WsCommandService {
             ws.data.roomId = nextRoomId;
         }
 
-        const joiningSameRoom = previousRoomId === nextRoomId;
         let joinedPresence = false;
 
         if (!joiningSameRoom) {

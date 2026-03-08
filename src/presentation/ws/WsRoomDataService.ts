@@ -30,6 +30,7 @@ import type { PlaylistHead, RoomPresenceEntry, RoomRuntime, UserPresenceProfile 
 export type WsRoomRecord = {
     ownerId: string;
     queueLocked: boolean;
+    capacity: number;
 };
 
 export type WsRoomDataServiceLike = {
@@ -78,6 +79,7 @@ export class WsRoomDataService implements WsRoomDataServiceLike {
             .select({
                 ownerId: roomsTable.ownerId,
                 queueLocked: roomsTable.queueLocked,
+                capacity: roomsTable.capacity,
             })
             .from(roomsTable)
             .where(eq(roomsTable.id, roomId));
