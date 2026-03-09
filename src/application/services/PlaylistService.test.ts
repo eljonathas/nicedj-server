@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, mock } from "bun:test";
-import { ApplicationError } from "../errors/ApplicationError";
+import { ApplicationError, ConflictError } from "../errors/ApplicationError";
 import type { MediaSearchGateway } from "../ports/MediaSearchGateway";
 import type { PlaylistRepository } from "../ports/PlaylistRepository";
 import { PlaylistService } from "./PlaylistService";
@@ -91,6 +91,27 @@ describe("PlaylistService", () => {
         expect(
             (progressionService.awardXp as ReturnType<typeof mock>).mock.calls,
         ).toHaveLength(1);
+    });
+
+    it("rejects duplicate tracks in the same playlist", async () => {
+        (repository.listTracks as ReturnType<typeof mock>).mockResolvedValueOnce([
+            {
+                id: "existing-track",
+                sourceId: "track-1",
+                source: "youtube",
+                title: "Track",
+                artist: "Artist",
+                durationMs: 120000,
+                thumbnailUrl: "/track.png",
+                position: 0,
+            },
+        ]);
+
+        await expect(
+            service.addTrack("user-1", "playlist-1", {
+                url: "https://youtu.be/track-1",
+            }),
+        ).rejects.toThrow(ConflictError);
     });
 
     it("rejects track reorder requests with a different track set", async () => {

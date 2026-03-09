@@ -82,6 +82,18 @@ export class WsStateStore {
         return this.roomMembers.get(roomId)?.get(userId) ?? null;
     }
 
+    getDeferredRoomIdsForUser(userId: string) {
+        const deferredRoomIds: string[] = [];
+
+        for (const [roomId, members] of this.roomMembers.entries()) {
+            if (members.get(userId)?.connections === 0) {
+                deferredRoomIds.push(roomId);
+            }
+        }
+
+        return deferredRoomIds;
+    }
+
     getPublicRoomState(roomId: string): PublicRoomState {
         const roomMap = this.roomMembers.get(roomId);
         const runtime = this.roomRuntime.get(roomId);

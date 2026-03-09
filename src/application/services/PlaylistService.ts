@@ -1,4 +1,4 @@
-import { ApplicationError, NotFoundError } from "../errors/ApplicationError";
+import { ApplicationError, ConflictError, NotFoundError } from "../errors/ApplicationError";
 import { getPlaylistTrackXpOptions } from "./ProgressionPolicy";
 import type { ProgressionService } from "./ProgressionService";
 import type { MediaSearchGateway } from "../ports/MediaSearchGateway";
@@ -128,6 +128,16 @@ export class PlaylistService {
             durationMs: track?.durationMs ?? input.durationMs!,
             thumbnailUrl: track?.thumbnailUrl ?? input.thumbnailUrl ?? null,
         };
+
+        const existingTracks = await this.playlistRepository.listTracks(playlistId);
+        const duplicatedTrack = existingTracks.find(
+            (currentTrack) =>
+                currentTrack.source === nextTrack.source &&
+                currentTrack.sourceId === nextTrack.sourceId,
+        );
+        if (duplicatedTrack) {
+            throw new ConflictError("Essa música já está nesta playlist");
+        }
 
         await this.playlistRepository.createTrack(nextTrack);
 

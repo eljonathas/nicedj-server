@@ -47,7 +47,18 @@ describe("WsCommandService", () => {
                 role: "host",
                 platformRole: "developer",
             })),
-            buildRoomSnapshot: mock(async () => ({ roomId: "room-1", users: [], queue: [], playback: null, votes: { woots: 0, mehs: 0, grabs: 0, wootUserIds: [] } })),
+            buildRoomSnapshot: mock(async () => ({
+                roomId: "room-1",
+                users: [],
+                queue: [],
+                playback: null,
+                votes: {
+                    woots: 0,
+                    mehs: 0,
+                    grabs: 0,
+                    wootUserIds: [],
+                },
+            })),
             getPlayablePlaylistHead: mock(async () => null),
             getActiveMute: mock(async () => null),
             writeAuditLog: mock(async () => { }),
@@ -154,5 +165,40 @@ describe("WsCommandService", () => {
         expect(socket.send.mock.calls[0]?.[0]).toContain(
             "Room is at full capacity",
         );
+    });
+
+    it("removes deferred presence and queue membership when joining another room explicitly", async () => {
+        state.addPresence("room-1", "user-1", {
+            username: "alice",
+            avatar: null,
+            role: "host",
+            platformRole: "developer",
+        });
+        state.releasePresence("room-1", "user-1", { defer: true });
+        state.getRoomRuntime("room-1").queue.join("user-1");
+
+        const socket = {
+            data: {
+                userId: "user-1",
+                username: "alice",
+            },
+            send: mock(() => { }),
+            subscribe: mock(() => { }),
+            unsubscribe: mock(() => { }),
+        } as any;
+        state.registerSocket(socket);
+
+        await service.handleJoinRoom(socket, { roomId: "room-2" }, "req-4");
+
+        expect(state.getRoomMember("room-1", "user-1")).toBeNull();
+        expect(state.getRoomRuntime("room-1").queue.queue.includes("user-1")).toBeFalse();
+        expect(
+            publisher.publishToRoom.mock.calls.some(
+                ([roomId, payload]: [string, string]) =>
+                    roomId === "room-1" &&
+                    payload.includes('"event":"user_left"') &&
+                    payload.includes('"userId":"user-1"'),
+            ),
+        ).toBeTrue();
     });
 });

@@ -140,7 +140,11 @@ export class WsGateway {
             vote: (ws, payload, requestId) =>
                 this.commandService.handleVote(
                     this.asAuthenticatedSocket(ws),
-                    payload as { type: "woot" | "meh" | "grab" },
+                    payload as {
+                        type: "woot" | "meh" | "grab";
+                        active?: boolean;
+                        playlistId?: string | null;
+                    },
                     requestId,
                 ),
             mute_user: (ws, payload, requestId) =>

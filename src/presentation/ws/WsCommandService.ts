@@ -102,27 +102,20 @@ export class WsCommandService {
         }
 
         this.state.cancelPendingDisconnect(nextRoomId, ws.data.userId);
+        const deferredRoomIds = this.state.getDeferredRoomIdsForUser(ws.data.userId);
+
+        for (const deferredRoomId of deferredRoomIds) {
+            if (deferredRoomId === nextRoomId || deferredRoomId === previousRoomId) {
+                continue;
+            }
+
+            await this.leaveRoomPresence(deferredRoomId, ws.data.userId, ws.data.username);
+        }
 
         if (previousRoomId && previousRoomId !== nextRoomId) {
-            this.state.cancelPendingDisconnect(previousRoomId, ws.data.userId);
             ws.unsubscribe(`room:${previousRoomId}`);
-            const removed = this.state.releasePresence(previousRoomId, ws.data.userId);
             ws.data.roomId = undefined;
-
-            if (removed === "removed") {
-                const queueChanged = await this.removeUserFromQueue(previousRoomId, ws.data.userId);
-                if (queueChanged) {
-                    await this.publishRoomSnapshot(previousRoomId);
-                }
-
-                this.publisher.publishToRoom(
-                    previousRoomId,
-                    createEvent("user_left", {
-                        userId: ws.data.userId,
-                        username: ws.data.username,
-                    }),
-                );
-            }
+            await this.leaveRoomPresence(previousRoomId, ws.data.userId, ws.data.username);
         }
 
         if (previousRoomId !== nextRoomId) {
@@ -146,7 +139,9 @@ export class WsCommandService {
             this.state.getRoomMembers(nextRoomId),
             this.state.getRoomRuntime(nextRoomId),
         );
-        const clientVote = this.state.getRoomRuntime(nextRoomId).votes.getUserVote(ws.data.userId)?.type ?? null;
+        const clientVote =
+            this.state.getRoomRuntime(nextRoomId).votes.getReactionVote(ws.data.userId)?.type ?? null;
+        const clientGrab = this.state.getRoomRuntime(nextRoomId).votes.getGrab(ws.data.userId);
 
         ws.send(createAck("join_room", requestId || "", { roomId: nextRoomId }));
         ws.send(
@@ -155,6 +150,8 @@ export class WsCommandService {
                 {
                     ...runtimeSnapshot,
                     clientVote,
+                    clientGrabbed: Boolean(clientGrab),
+                    clientGrabPlaylistId: clientGrab?.playlistId ?? null,
                 }
             ),
         );
@@ -593,7 +590,7 @@ export class WsCommandService {
 
     async handleVote(
         ws: AuthenticatedBunWS,
-        payload: { type: VoteType },
+        payload: { type: VoteType; active?: boolean; playlistId?: string | null },
         requestId?: string,
     ) {
         if (!ws.data.roomId) {
@@ -608,14 +605,59 @@ export class WsCommandService {
 
         const runtime = this.state.getRoomRuntime(ws.data.roomId);
         const track = runtime.playback.track;
-        const previousVote = runtime.votes.getUserVote(ws.data.userId)?.type;
+        const previousReaction = runtime.votes.getReactionVote(ws.data.userId)?.type ?? null;
+        const wasGrabbed = runtime.votes.hasGrab(ws.data.userId);
 
         if (!track) {
             ws.send(createError("No track is playing", requestId));
             return;
         }
 
-        runtime.votes.addVote(
+        if (payload.type === "grab") {
+            const nextGrabActive =
+                typeof payload.active === "boolean"
+                    ? payload.active
+                    : !wasGrabbed;
+
+            if (nextGrabActive) {
+                runtime.votes.setGrab(ws.data.userId, payload.playlistId ?? null);
+            } else {
+                runtime.votes.clearGrab(ws.data.userId);
+            }
+
+            this.publisher.publishToRoom(
+                ws.data.roomId,
+                createEvent("votes_snapshot", runtime.votes.toJSON()),
+            );
+
+            let progression: ProgressionUpdate | null = null;
+            if (nextGrabActive && !wasGrabbed) {
+                progression = await this.progressionService.awardXp(
+                    ws.data.userId,
+                    "vote_grab",
+                    getVoteXpOptions(
+                        {
+                            source: track.source,
+                            sourceId: track.sourceId,
+                            durationMs: track.durationMs,
+                        },
+                        "grab",
+                    ),
+                );
+            }
+
+            this.publisher.publishProgressionUpdate(progression);
+            ws.send(
+                createAck("vote", requestId || "", {
+                    type: payload.type,
+                    active: nextGrabActive,
+                    playlistId: nextGrabActive ? payload.playlistId ?? null : null,
+                }),
+            );
+            return;
+        }
+
+        runtime.votes.setReactionVote(
             Vote.create({
                 userId: ws.data.userId,
                 roomId: ws.data.roomId,
@@ -624,19 +666,21 @@ export class WsCommandService {
             }),
         );
 
-        this.publisher.publishToRoom(
-            ws.data.roomId,
-            createEvent("vote_updated", {
-                userId: ws.data.userId,
-                type: payload.type,
-            }),
-        );
+        if (payload.type === "woot") {
+            this.publisher.publishToRoom(
+                ws.data.roomId,
+                createEvent("vote_updated", {
+                    userId: ws.data.userId,
+                    type: payload.type,
+                }),
+            );
+        }
         this.publisher.publishToRoom(
             ws.data.roomId,
             createEvent("votes_snapshot", runtime.votes.toJSON()),
         );
 
-        if (payload.type !== previousVote) {
+        if (payload.type !== previousReaction) {
             let progression: ProgressionUpdate | null = null;
 
             if (payload.type === "woot") {
@@ -654,25 +698,10 @@ export class WsCommandService {
                 );
             }
 
-            if (payload.type === "grab") {
-                progression = await this.progressionService.awardXp(
-                    ws.data.userId,
-                    "vote_grab",
-                    getVoteXpOptions(
-                        {
-                            source: track.source,
-                            sourceId: track.sourceId,
-                            durationMs: track.durationMs,
-                        },
-                        "grab",
-                    ),
-                );
-            }
-
             this.publisher.publishProgressionUpdate(progression);
         }
 
-        ws.send(createAck("vote", requestId || "", { type: payload.type }));
+        ws.send(createAck("vote", requestId || "", { type: payload.type, active: true }));
     }
 
     async handleSocketClose(ws: AuthenticatedBunWS) {
@@ -739,6 +768,30 @@ export class WsCommandService {
         }
 
         return true;
+    }
+
+    private async leaveRoomPresence(roomId: string, userId: string, username: string) {
+        this.state.cancelPendingDisconnect(roomId, userId);
+        const removed = this.state.releasePresence(roomId, userId);
+
+        if (removed !== "removed") {
+            return removed;
+        }
+
+        const queueChanged = await this.removeUserFromQueue(roomId, userId);
+        if (queueChanged) {
+            await this.publishRoomSnapshot(roomId);
+        }
+
+        this.publisher.publishToRoom(
+            roomId,
+            createEvent("user_left", {
+                userId,
+                username,
+            }),
+        );
+
+        return removed;
     }
 
     private async advancePlayback(roomId: string) {

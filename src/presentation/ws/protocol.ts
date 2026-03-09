@@ -85,6 +85,8 @@ export interface ReorderQueuePayload {
 
 export interface VotePayload {
     type: "woot" | "meh" | "grab";
+    active?: boolean;
+    playlistId?: string | null;
 }
 
 export interface EnqueueTrackPayload {
@@ -125,8 +127,15 @@ export interface RoomStateSnapshotPayload {
     queue: string[];
     queueLocked?: boolean;
     playback: PlaybackSyncPayload | null;
-    votes: { woots: number; mehs: number; grabs: number; wootUserIds: string[] };
-    clientVote?: "woot" | "grab" | "meh" | null;
+    votes: {
+        woots: number;
+        mehs: number;
+        grabs: number;
+        wootUserIds: string[];
+    };
+    clientVote?: "woot" | "meh" | null;
+    clientGrabbed?: boolean;
+    clientGrabPlaylistId?: string | null;
 }
 
 export interface UserPresencePayload {
