@@ -8,8 +8,11 @@ describe("RoomRole Entity", () => {
         expect(role.hasPermission("send_chat")).toBeTrue();
         expect(role.hasPermission("skip_others")).toBeTrue();
         expect(role.hasPermission("mute_user")).toBeTrue();
-        expect(role.hasPermission("kick_user")).toBeTrue();
+        expect(role.hasPermission("kick_user")).toBeFalse();
         expect(role.hasPermission("ban_user")).toBeFalse();
+        expect(role.hasPermission("manage_emojis")).toBeTrue();
+        expect(role.hasPermission("manage_roles")).toBeTrue();
+        expect(role.hasPermission("manage_queue")).toBeTrue();
         expect(role.hasPermission("manage_room")).toBeFalse();
     });
 
@@ -27,6 +30,7 @@ describe("RoomRole Entity", () => {
         expect(role.hasPermission("delete_room")).toBeTrue();
         expect(role.hasPermission("manage_room")).toBeTrue();
         expect(role.hasPermission("ban_user")).toBeTrue();
+        expect(role.hasPermission("view_audit_logs")).toBeTrue();
     });
 
     it("guest should have no permissions", () => {
@@ -66,5 +70,16 @@ describe("RoomRole Entity", () => {
         expect(RoomRole.canManage("cohost", "cohost")).toBeFalse();
         expect(RoomRole.canManage("resident_dj", "user")).toBeTrue();
         expect(RoomRole.canManage("coordinator", "manager")).toBeFalse();
+    });
+
+    it("should restrict which roles each staff level can assign", () => {
+        expect(RoomRole.canAssignRole("coordinator", "resident_dj")).toBeTrue();
+        expect(RoomRole.canAssignRole("coordinator", "coordinator")).toBeFalse();
+        expect(RoomRole.canAssignRole("manager", "coordinator")).toBeTrue();
+        expect(RoomRole.canAssignRole("manager", "manager")).toBeFalse();
+        expect(RoomRole.canAssignRole("cohost", "manager")).toBeTrue();
+        expect(RoomRole.canAssignRole("cohost", "cohost")).toBeFalse();
+        expect(RoomRole.canAssignRole("host", "cohost")).toBeTrue();
+        expect(RoomRole.canAssignRole("host", "host")).toBeFalse();
     });
 });

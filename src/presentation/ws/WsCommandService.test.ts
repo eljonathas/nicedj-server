@@ -34,6 +34,7 @@ describe("WsCommandService", () => {
                 role: "host",
                 roomRole: new RoomRole("user-1", "room-1", "host"),
             })),
+            hasQueueRestriction: mock(async () => false),
         };
         roomData = {
             getRoomRecord: mock(async () => ({
@@ -200,5 +201,46 @@ describe("WsCommandService", () => {
                     payload.includes('"userId":"user-1"'),
             ),
         ).toBeTrue();
+    });
+
+    it("rejects join_queue when the user is blocked from the DJ queue", async () => {
+        (
+            roomAccess.hasQueueRestriction as ReturnType<typeof mock>
+        ).mockResolvedValueOnce(true);
+        (
+            roomData.getPlayablePlaylistHead as ReturnType<typeof mock>
+        ).mockResolvedValueOnce({
+            playlistId: "playlist-1",
+            trackIds: ["track-1"],
+            track: {
+                id: "track-1",
+                source: "youtube",
+                sourceId: "abc",
+                title: "Song",
+                artist: "Artist",
+                durationMs: 120000,
+                thumbnailUrl: "",
+            },
+        });
+
+        const socket = {
+            data: {
+                userId: "user-1",
+                username: "alice",
+                roomId: "room-1",
+            },
+            send: mock(() => { }),
+            subscribe: mock(() => { }),
+            unsubscribe: mock(() => { }),
+        } as any;
+
+        await service.handleJoinQueue(socket, "req-5");
+
+        expect(
+            socket.send.mock.calls.some(([payload]: [string]) =>
+                payload.includes("blocked from the DJ queue"),
+            ),
+        ).toBeTrue();
+        expect(state.getRoomRuntime("room-1").queue.queue).toEqual([]);
     });
 });

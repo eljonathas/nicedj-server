@@ -5,6 +5,7 @@ import type { SendChatMessageUseCase } from "../../application/use-cases/chat/Se
 import {
     assertRoomPermission,
     getRoomAccessContext,
+    hasQueueRestriction,
 } from "../shared/roomAccess";
 import { WsCommandService } from "./WsCommandService";
 import {
@@ -87,6 +88,7 @@ export class WsGateway {
             roomAccess: {
                 getRoomAccessContext,
                 assertRoomPermission,
+                hasQueueRestriction,
             },
             roomData: new WsRoomDataService(),
             sendChatMessageUseCase,
@@ -222,6 +224,18 @@ export class WsGateway {
 
     getPublicRoomState(roomId: string): PublicRoomState {
         return this.state.getPublicRoomState(roomId);
+    }
+
+    async syncRoomSnapshot(roomId: string) {
+        await this.commandService.syncRoomSnapshot(roomId);
+    }
+
+    async syncUserPresence(roomId: string, userId: string) {
+        await this.commandService.syncUserPresence(roomId, userId);
+    }
+
+    async enforceQueueRestriction(roomId: string, userId: string) {
+        await this.commandService.enforceQueueRestriction(roomId, userId);
     }
 
     async onMessage(ws: BunWS, raw: string | Buffer) {

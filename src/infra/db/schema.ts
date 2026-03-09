@@ -53,6 +53,54 @@ export const roomRolesTable = pgTable(
     (t) => [uniqueIndex("room_roles_user_room_idx").on(t.userId, t.roomId)],
 );
 
+export const roomQueueRestrictionsTable = pgTable(
+    "room_queue_restrictions",
+    {
+        id: varchar("id", { length: 36 }).primaryKey(),
+        roomId: varchar("room_id", { length: 36 })
+            .references(() => roomsTable.id)
+            .notNull(),
+        userId: varchar("user_id", { length: 36 })
+            .references(() => usersTable.id)
+            .notNull(),
+        actorId: varchar("actor_id", { length: 36 })
+            .references(() => usersTable.id)
+            .notNull(),
+        reason: varchar("reason", { length: 500 }).notNull(),
+        createdAt: timestamp("created_at").defaultNow().notNull(),
+    },
+    (t) => [
+        uniqueIndex("room_queue_restrictions_room_user_idx").on(
+            t.roomId,
+            t.userId,
+        ),
+        index("room_queue_restrictions_room_idx").on(t.roomId, t.createdAt),
+    ],
+);
+
+export const roomCustomEmojisTable = pgTable(
+    "room_custom_emojis",
+    {
+        id: varchar("id", { length: 36 }).primaryKey(),
+        roomId: varchar("room_id", { length: 36 })
+            .references(() => roomsTable.id)
+            .notNull(),
+        shortcode: varchar("shortcode", { length: 32 }).notNull(),
+        imageUrl: varchar("image_url", { length: 500 }).notNull(),
+        createdById: varchar("created_by_id", { length: 36 })
+            .references(() => usersTable.id)
+            .notNull(),
+        createdAt: timestamp("created_at").defaultNow().notNull(),
+    },
+    (t) => [
+        uniqueIndex("room_custom_emojis_room_shortcode_idx").on(
+            t.roomId,
+            t.shortcode,
+        ),
+        index("room_custom_emojis_room_idx").on(t.roomId, t.createdAt),
+    ],
+);
+
 export const playlistsTable = pgTable(
     "playlists",
     {

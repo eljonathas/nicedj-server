@@ -146,6 +146,24 @@ export class WsStateStore {
         return true;
     }
 
+    updatePresence(roomId: string, userId: string, profile: UserPresenceProfile) {
+        const roomMap = this.roomMembers.get(roomId);
+        const existing = roomMap?.get(userId);
+        if (!roomMap || !existing) {
+            return false;
+        }
+
+        roomMap.set(userId, {
+            ...existing,
+            username: profile.username,
+            avatar: profile.avatar,
+            role: profile.role,
+            platformRole: profile.platformRole,
+        });
+
+        return true;
+    }
+
     releasePresence(
         roomId: string,
         userId: string,

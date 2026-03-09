@@ -40,6 +40,7 @@ export type WsRoomAccessService = {
         role: any;
         roomRole: { hasPermission(permission: string): boolean };
     }>;
+    hasQueueRestriction(userId: string, roomId: string): Promise<boolean>;
 };
 
 type WsCommandServiceDeps = {
@@ -275,6 +276,11 @@ export class WsCommandService {
 
         if (access.queueLocked && !access.roomRole.hasPermission("bypass_queue_lock")) {
             ws.send(createError("The DJ queue is locked for regular users", requestId));
+            return;
+        }
+
+        if (await this.roomAccess.hasQueueRestriction(ws.data.userId, roomId)) {
+            ws.send(createError("You are blocked from the DJ queue in this room", requestId));
             return;
         }
 
@@ -747,6 +753,40 @@ export class WsCommandService {
                 await this.advancePlayback(roomId);
                 await this.publishRoomSnapshot(roomId);
             }
+        }
+    }
+
+    async syncRoomSnapshot(roomId: string) {
+        await this.publishRoomSnapshot(roomId);
+    }
+
+    async syncUserPresence(roomId: string, userId: string) {
+        const updatedProfile = await this.roomData.getUserPresenceProfile(
+            userId,
+            roomId,
+        );
+        const updated = this.state.updatePresence(roomId, userId, updatedProfile);
+
+        if (!updated) {
+            return;
+        }
+
+        this.publisher.publishToRoom(
+            roomId,
+            createEvent("user_updated", {
+                userId,
+                username: updatedProfile.username,
+                avatar: updatedProfile.avatar,
+                role: updatedProfile.role,
+                platformRole: updatedProfile.platformRole,
+            }),
+        );
+    }
+
+    async enforceQueueRestriction(roomId: string, userId: string) {
+        const queueChanged = await this.removeUserFromQueue(roomId, userId);
+        if (queueChanged) {
+            await this.publishRoomSnapshot(roomId);
         }
     }
 

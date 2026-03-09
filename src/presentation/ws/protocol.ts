@@ -123,6 +123,11 @@ export interface PlaybackSyncPayload {
 
 export interface RoomStateSnapshotPayload {
     roomId: string;
+    roomName?: string;
+    roomSlug?: string;
+    roomDescription?: string;
+    ownerId?: string;
+    ownerUsername?: string | null;
     users: Array<{ id: string; username: string; avatar: string | null; role: string; platformRole?: string | null }>;
     queue: string[];
     queueLocked?: boolean;

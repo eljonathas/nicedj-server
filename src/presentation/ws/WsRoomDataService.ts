@@ -28,7 +28,12 @@ import { Track } from "../../domain/entities/Track";
 import type { PlaylistHead, RoomPresenceEntry, RoomRuntime, UserPresenceProfile } from "./types";
 
 export type WsRoomRecord = {
+    id: string;
     ownerId: string;
+    ownerUsername: string | null;
+    name: string;
+    slug: string;
+    description: string;
     queueLocked: boolean;
     capacity: number;
 };
@@ -77,11 +82,17 @@ export class WsRoomDataService implements WsRoomDataServiceLike {
     async getRoomRecord(roomId: string): Promise<WsRoomRecord> {
         const rooms = await db
             .select({
+                id: roomsTable.id,
                 ownerId: roomsTable.ownerId,
+                ownerUsername: usersTable.username,
+                name: roomsTable.name,
+                slug: roomsTable.slug,
+                description: roomsTable.description,
                 queueLocked: roomsTable.queueLocked,
                 capacity: roomsTable.capacity,
             })
             .from(roomsTable)
+            .leftJoin(usersTable, eq(usersTable.id, roomsTable.ownerId))
             .where(eq(roomsTable.id, roomId));
 
         const room = rooms[0];
@@ -280,6 +291,11 @@ export class WsRoomDataService implements WsRoomDataServiceLike {
 
         return {
             roomId,
+            roomName: room.name,
+            roomSlug: room.slug,
+            roomDescription: room.description,
+            ownerId: room.ownerId,
+            ownerUsername: room.ownerUsername,
             users: members
                 ? Array.from(members.entries())
                       .map(([id, member]) => ({

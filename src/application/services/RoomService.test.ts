@@ -29,6 +29,7 @@ describe("RoomService", () => {
             findRoomById: mock(async () => null),
             findAssignedRole: mock(async () => null),
             hasActiveBan: mock(async () => false),
+            hasQueueRestriction: mock(async () => false),
             assignRole: mock(async () => {}),
         };
         roomAccessService = {

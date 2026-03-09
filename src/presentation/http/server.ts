@@ -5,6 +5,7 @@ import { MediaSearchService } from '../../application/services/MediaSearchServic
 import { PlaylistService } from '../../application/services/PlaylistService';
 import { ProgressionService } from '../../application/services/ProgressionService';
 import { RoomAccessService } from '../../application/services/RoomAccessService';
+import { RoomManagementService } from '../../application/services/RoomManagementService';
 import { RoomService } from '../../application/services/RoomService';
 import { SocialService } from '../../application/services/SocialService';
 import { UserProfileService } from '../../application/services/UserProfileService';
@@ -20,8 +21,10 @@ import { DrizzleChatRepository } from '../../infra/repositories/DrizzleChatRepos
 import { DrizzleEconomyRepository } from '../../infra/repositories/DrizzleEconomyRepository';
 import { DrizzlePlaylistRepository } from '../../infra/repositories/DrizzlePlaylistRepository';
 import { DrizzleRoomAccessRepository } from '../../infra/repositories/DrizzleRoomAccessRepository';
+import { DrizzleRoomManagementRepository } from '../../infra/repositories/DrizzleRoomManagementRepository';
 import { DrizzleRoomQueryRepository } from '../../infra/repositories/DrizzleRoomQueryRepository';
 import { AuthController } from './controllers/AuthController';
+import { RoomManagementController } from './controllers/RoomManagementController';
 import { RoomController } from './controllers/RoomController';
 import { PlaylistController } from './controllers/PlaylistController';
 import { MediaController } from './controllers/MediaController';
@@ -66,6 +69,7 @@ const roomRepository = new DrizzleRoomRepository();
 const userRepository = new DrizzleUserRepository();
 const roomQueryRepository = new DrizzleRoomQueryRepository();
 const roomAccessRepository = new DrizzleRoomAccessRepository();
+const roomManagementRepository = new DrizzleRoomManagementRepository();
 const chatRepository = new DrizzleChatRepository();
 const socialRepository = new DrizzleSocialRepository();
 const userProfileRepository = new DrizzleUserProfileRepository();
@@ -86,6 +90,10 @@ const roomService = new RoomService(
     roomAccessRepository,
     createRoomUseCase,
 );
+const roomManagementService = new RoomManagementService(
+    roomAccessService,
+    roomManagementRepository,
+);
 const sendChatUseCase = new SendChatMessageUseCase(roomRepository, userRepository);
 const wsGateway = new WsGateway(sendChatUseCase);
 const authController = new AuthController(
@@ -104,6 +112,10 @@ const socialController = new SocialController(new SocialService(socialRepository
 const userController = new UserController(new UserProfileService(userProfileRepository));
 const chatController = new ChatController(new ChatService(chatRepository, roomAccessService));
 const roomController = new RoomController(roomService, wsGateway);
+const roomManagementController = new RoomManagementController(
+    roomManagementService,
+    wsGateway,
+);
 
 // Public routes
 app.post('/api/auth/register', authRateLimit, (c) => authController.register(c));
@@ -119,6 +131,13 @@ app.get('/api/store', (c) => economyController.listStore(c));
 app.get('/api/auth/me', authMiddleware, (c) => authController.me(c));
 app.post('/api/rooms', authMiddleware, (c) => roomController.create(c));
 app.post('/api/rooms/join', authMiddleware, (c) => roomController.join(c));
+app.get('/api/rooms/:roomId/management', authMiddleware, (c) => roomManagementController.getOverview(c));
+app.get('/api/rooms/:roomId/audit-logs', authMiddleware, (c) => roomManagementController.getAuditLogs(c));
+app.patch('/api/rooms/:roomId/settings', authMiddleware, (c) => roomManagementController.updateSettings(c));
+app.put('/api/rooms/:roomId/roles/:userId', authMiddleware, (c) => roomManagementController.setRole(c));
+app.put('/api/rooms/:roomId/queue-access/:userId', authMiddleware, (c) => roomManagementController.setQueueAccess(c));
+app.post('/api/rooms/:roomId/emojis', authMiddleware, (c) => roomManagementController.createEmoji(c));
+app.delete('/api/rooms/:roomId/emojis/:emojiId', authMiddleware, (c) => roomManagementController.deleteEmoji(c));
 
 // Protected routes — Playlists
 app.get('/api/playlists', authMiddleware, (c) => playlistController.list(c));

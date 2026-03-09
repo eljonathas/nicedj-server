@@ -1,7 +1,12 @@
 import { and, eq, gt, isNull, or } from "drizzle-orm";
 import type { RoomAccessRepository } from "../../application/ports/RoomAccessRepository";
 import { db } from "../db";
-import { bansTable, roomRolesTable, roomsTable } from "../db/schema";
+import {
+    bansTable,
+    roomQueueRestrictionsTable,
+    roomRolesTable,
+    roomsTable,
+} from "../db/schema";
 
 export class DrizzleRoomAccessRepository implements RoomAccessRepository {
     async findRoomById(roomId: string) {
@@ -40,6 +45,20 @@ export class DrizzleRoomAccessRepository implements RoomAccessRepository {
             );
 
         return Boolean(ban[0]);
+    }
+
+    async hasQueueRestriction(userId: string, roomId: string) {
+        const restriction = await db
+            .select({ id: roomQueueRestrictionsTable.id })
+            .from(roomQueueRestrictionsTable)
+            .where(
+                and(
+                    eq(roomQueueRestrictionsTable.roomId, roomId),
+                    eq(roomQueueRestrictionsTable.userId, userId),
+                ),
+            );
+
+        return Boolean(restriction[0]);
     }
 
     async assignRole(input: { userId: string; roomId: string; role: string }) {

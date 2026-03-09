@@ -24,8 +24,10 @@ export type Permission =
     | "kick_user"
     | "clear_chat"
     | "manage_queue"
+    | "manage_emojis"
     | "manage_roles"
     | "manage_room"
+    | "view_audit_logs"
     | "delete_room";
 
 const ROLE_HIERARCHY: RoomRoleName[] = [
@@ -42,10 +44,20 @@ const ROLE_PERMISSIONS: Record<RoomRoleName, Permission[]> = {
     guest: [],
     user: ["send_chat", "join_queue", "vote", "skip_self"],
     resident_dj: ["send_chat", "join_queue", "bypass_queue_lock", "vote", "skip_self"],
-    coordinator: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "clear_chat"],
-    manager: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue"],
-    cohost: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_roles", "manage_room"],
-    host: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_roles", "manage_room", "delete_room"],
+    coordinator: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "clear_chat", "manage_queue", "manage_emojis", "manage_roles"],
+    manager: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_emojis", "manage_roles"],
+    cohost: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_emojis", "manage_roles", "manage_room", "view_audit_logs"],
+    host: ["send_chat", "join_queue", "vote", "skip_self", "skip_others", "mute_user", "kick_user", "ban_user", "clear_chat", "manage_queue", "manage_emojis", "manage_roles", "manage_room", "view_audit_logs", "delete_room"],
+};
+
+const ROLE_ASSIGNABLE_ROLES: Record<RoomRoleName, RoomRoleName[]> = {
+    guest: [],
+    user: [],
+    resident_dj: [],
+    coordinator: ["user", "resident_dj"],
+    manager: ["user", "resident_dj", "coordinator"],
+    cohost: ["user", "resident_dj", "coordinator", "manager"],
+    host: ["user", "resident_dj", "coordinator", "manager", "cohost"],
 };
 
 export function normalizeRoomRoleName(
@@ -102,5 +114,13 @@ export class RoomRole {
 
     static canManage(actorRole: RoomRoleName, targetRole: RoomRoleName) {
         return ROLE_HIERARCHY.indexOf(actorRole) > ROLE_HIERARCHY.indexOf(targetRole);
+    }
+
+    static getAssignableRoles(actorRole: RoomRoleName) {
+        return [...ROLE_ASSIGNABLE_ROLES[actorRole]];
+    }
+
+    static canAssignRole(actorRole: RoomRoleName, targetRole: RoomRoleName) {
+        return ROLE_ASSIGNABLE_ROLES[actorRole].includes(targetRole);
     }
 }

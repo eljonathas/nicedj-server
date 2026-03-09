@@ -61,6 +61,18 @@ export function getRoomPermissionErrorMessage(permission: Permission) {
             return "You cannot ban users in this room";
         case "clear_chat":
             return "You cannot clear the room chat";
+        case "manage_queue":
+            return "You cannot manage the DJ queue in this room";
+        case "manage_emojis":
+            return "You cannot manage room emojis";
+        case "manage_roles":
+            return "You cannot manage room roles";
+        case "manage_room":
+            return "You cannot manage this room";
+        case "view_audit_logs":
+            return "You cannot view room audit logs";
+        case "delete_room":
+            return "You cannot delete this room";
         default:
             return "You do not have permission for this action";
     }
@@ -119,5 +131,9 @@ export class RoomAccessService {
         }
 
         return access;
+    }
+
+    async hasQueueRestriction(userId: string, roomId: string) {
+        return this.repository.hasQueueRestriction(userId, roomId);
     }
 }
