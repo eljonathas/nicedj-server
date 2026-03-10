@@ -27,21 +27,21 @@
             "idx": 3,
             "version": "7",
             "when": 1773082949619,
-            "tag": "0003_youthful_swarm.sql",
+            "tag": "0003_youthful_swarm",
             "breakpoints": true
         },
         {
             "idx": 4,
             "version": "7",
             "when": 1773082950000,
-            "tag": "0004_cool_blue_blade.sql",
+            "tag": "0004_cool_blue_blade",
             "breakpoints": true
         },
         {
             "idx": 5,
             "version": "7",
             "when": 1773082950000,
-            "tag": "0005_room_management_features.sql",
+            "tag": "0005_room_management_features",
             "breakpoints": true
         }
     ]
