@@ -93,6 +93,24 @@ describe("PlaylistService", () => {
         ).toHaveLength(1);
     });
 
+    it("can add imported tracks without awarding progression XP", async () => {
+        await service.addTrack(
+            "user-1",
+            "playlist-1",
+            {
+                source: "youtube",
+                sourceId: "track-1",
+            },
+            {
+                awardProgression: false,
+            },
+        );
+
+        expect(
+            (progressionService.awardXp as ReturnType<typeof mock>).mock.calls,
+        ).toHaveLength(0);
+    });
+
     it("rejects duplicate tracks in the same playlist", async () => {
         (repository.listTracks as ReturnType<typeof mock>).mockResolvedValueOnce([
             {

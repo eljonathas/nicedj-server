@@ -8,6 +8,7 @@ Back-end do NiceDJ — clone funcional do plug.dj.
 - **Language:** TypeScript
 - **Database:** PostgreSQL + Drizzle ORM
 - **Session Store:** Redis
+- **Background Jobs:** Redis-backed playlist imports
 - **HTTP:** Hono
 - **WebSocket:** Bun native WebSocket
 - **Auth:** sessão server-side + cookies `HttpOnly`/`Secure` + bcrypt (Bun.password)
@@ -80,6 +81,13 @@ src/
 - `POST /api/rooms` — Criar sala (protegido)
 - `POST /api/rooms/join` — Entrar em sala (protegido)
 
+### Playlist Imports
+- `POST /api/playlists/imports/spotify` — Inicia importação assíncrona de playlist pública do Spotify
+- `GET /api/playlists/imports` — Lista jobs recentes do usuário
+- `GET /api/playlists/imports/:jobId` — Consulta um job específico
+- `POST /api/playlists/imports/:jobId/cancel` — Cancela um job em andamento
+- Configure `SPOTIFY_MARKETS` com os mercados que o servidor deve tentar ao consultar playlists do Spotify, por exemplo `BR,US`.
+
 ### WebSocket
 - `GET /ws?csrf=<token>` — Conexão WS autenticada por cookie de sessão + CSRF
 
@@ -96,6 +104,12 @@ Todas as mensagens seguem o formato:
   "payload": { "content": "Hello!" }
 }
 ```
+
+## Logging
+
+- Logs HTTP agora saem em JSON, uma linha por evento.
+- Cada request recebe `X-Request-Id`; use esse valor para correlacionar erro no cliente com o backend.
+- O fluxo de importacao do Spotify registra `jobId`, status do job, falhas de upstream e resumo final da importacao.
 
 ## Test Suite
 

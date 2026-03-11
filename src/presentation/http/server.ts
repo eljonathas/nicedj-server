@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import { EconomyService } from "../../application/services/EconomyService";
 import { MediaSearchService } from "../../application/services/MediaSearchService";
 import { PlaylistService } from "../../application/services/PlaylistService";
@@ -7,6 +8,7 @@ import { ProgressionService } from "../../application/services/ProgressionServic
 import { RoomAccessService } from "../../application/services/RoomAccessService";
 import { RoomManagementService } from "../../application/services/RoomManagementService";
 import { RoomService } from "../../application/services/RoomService";
+import { SpotifyPlaylistImportService } from "../../application/services/SpotifyPlaylistImportService";
 import { SocialService } from "../../application/services/SocialService";
 import { UserProfileService } from "../../application/services/UserProfileService";
 import { AuthSessionService } from "../../application/services/AuthSessionService";
@@ -18,9 +20,12 @@ import { CreateRoomUseCase } from "../../application/use-cases/rooms/CreateRoomU
 import { getAuthSessionService } from "../../infra/auth/authSessionRuntime";
 import { AvatarCatalogService } from "../../infra/catalog/AvatarCatalogService";
 import { MediaResolverService } from "../../infra/media/MediaResolverService";
+import { SpotifyPlaylistGatewayService } from "../../infra/media/SpotifyPlaylistGatewayService";
+import { logger } from "../../infra/observability/logger";
 import { DrizzleChatRepository } from "../../infra/repositories/DrizzleChatRepository";
 import { DrizzleEconomyRepository } from "../../infra/repositories/DrizzleEconomyRepository";
 import { DrizzlePlaylistRepository } from "../../infra/repositories/DrizzlePlaylistRepository";
+import { RedisSpotifyImportJobStore } from "../../infra/repositories/RedisSpotifyImportJobStore";
 import { DrizzleRoomAccessRepository } from "../../infra/repositories/DrizzleRoomAccessRepository";
 import { DrizzleRoomManagementRepository } from "../../infra/repositories/DrizzleRoomManagementRepository";
 import { DrizzleRoomQueryRepository } from "../../infra/repositories/DrizzleRoomQueryRepository";
@@ -40,6 +45,7 @@ import {
     getClientIp,
     InMemoryRateLimiter,
 } from "./middleware/rateLimitMiddleware";
+import { requestLoggerMiddleware } from "./middleware/requestLoggerMiddleware";
 import { WsGateway } from "../ws/WsGateway";
 import { DrizzleRoomRepository } from "../../infra/repositories/DrizzleRoomRepository";
 import { DrizzleSocialRepository } from "../../infra/repositories/DrizzleSocialRepository";
@@ -51,6 +57,8 @@ import { ALLOWED_ORIGINS } from "./security/allowedOrigins";
 
 const app = new Hono();
 
+app.use("*", requestLoggerMiddleware);
+
 app.use(
     "*",
     cors({
@@ -60,6 +68,22 @@ app.use(
         credentials: true,
     }),
 );
+
+app.onError((error, c) => {
+    const requestId =
+        ((c as any).get("requestId") as string | undefined) ||
+        crypto.randomUUID();
+
+    if (error instanceof HTTPException) {
+        const response = error.getResponse();
+        response.headers.set("X-Request-Id", requestId);
+        return response;
+    }
+
+    const response = c.json({ error: "Internal server error" }, 500);
+    response.headers.set("X-Request-Id", requestId);
+    return response;
+});
 
 const publicRateLimiter = new InMemoryRateLimiter();
 const authenticatedRateLimiter = new InMemoryRateLimiter();
@@ -88,6 +112,8 @@ const playlistRepository = new DrizzlePlaylistRepository();
 const economyRepository = new DrizzleEconomyRepository();
 const authSessionService = getAuthSessionService();
 const mediaResolver = new MediaResolverService();
+const spotifyGateway = new SpotifyPlaylistGatewayService();
+const spotifyImportJobStore = new RedisSpotifyImportJobStore();
 const avatarCatalog = new AvatarCatalogService();
 const progressionService = new ProgressionService(userRepository);
 const registerUserUseCase = new RegisterUserUseCase(userRepository);
@@ -119,8 +145,20 @@ const authController = new AuthController(
     authSessionService,
     (sessionId) => wsGateway.disconnectSession(sessionId),
 );
+const playlistService = new PlaylistService(
+    playlistRepository,
+    mediaResolver,
+    progressionService,
+);
+const spotifyPlaylistImportService = new SpotifyPlaylistImportService(
+    playlistService,
+    spotifyGateway,
+    mediaResolver,
+    spotifyImportJobStore,
+);
 const playlistController = new PlaylistController(
-    new PlaylistService(playlistRepository, mediaResolver, progressionService),
+    playlistService,
+    spotifyPlaylistImportService,
 );
 const mediaController = new MediaController(
     new MediaSearchService(mediaResolver),
@@ -191,6 +229,18 @@ app.get("/api/media/search", authMiddleware, mediaRateLimit, (c) =>
     mediaController.search(c),
 );
 app.post("/api/playlists", authMiddleware, csrfMiddleware, (c) => playlistController.create(c));
+app.get("/api/playlists/imports", authMiddleware, (c) =>
+    playlistController.listSpotifyImports(c),
+);
+app.get("/api/playlists/imports/:jobId", authMiddleware, (c) =>
+    playlistController.getSpotifyImport(c),
+);
+app.post("/api/playlists/imports/spotify", authMiddleware, csrfMiddleware, (c) =>
+    playlistController.startSpotifyImport(c),
+);
+app.post("/api/playlists/imports/:jobId/cancel", authMiddleware, csrfMiddleware, (c) =>
+    playlistController.cancelSpotifyImport(c),
+);
 app.put("/api/playlists/:id", authMiddleware, csrfMiddleware, (c) =>
     playlistController.update(c),
 );
@@ -309,5 +359,8 @@ export const serverOptions = {
 
 if (import.meta.main) {
     const server = Bun.serve(serverOptions);
-    console.log(`Started development server: ${server.url}`);
+    logger.info("http.server.started", {
+        port,
+        url: server.url,
+    });
 }

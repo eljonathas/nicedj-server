@@ -12,7 +12,7 @@ type PlaylistTrackInput = {
     title?: string;
     artist?: string;
     durationMs?: number | null;
-    thumbnailUrl?: string;
+    thumbnailUrl?: string | null;
 };
 
 export class PlaylistService {
@@ -92,6 +92,9 @@ export class PlaylistService {
         userId: string,
         playlistId: string,
         input: PlaylistTrackInput,
+        options: {
+            awardProgression?: boolean;
+        } = {},
     ) {
         await this.requireOwnedPlaylist(userId, playlistId);
 
@@ -151,14 +154,17 @@ export class PlaylistService {
             position,
         });
 
-        const progression = await this.progressionService.awardXp(
-            userId,
-            "playlist_track_added",
-            getPlaylistTrackXpOptions({
-                source: nextTrack.source as MediaSource,
-                sourceId: nextTrack.sourceId,
-            }),
-        );
+        const progression =
+            options.awardProgression === false
+                ? null
+                : await this.progressionService.awardXp(
+                      userId,
+                      "playlist_track_added",
+                      getPlaylistTrackXpOptions({
+                          source: nextTrack.source as MediaSource,
+                          sourceId: nextTrack.sourceId,
+                      }),
+                  );
 
         return {
             track: {
