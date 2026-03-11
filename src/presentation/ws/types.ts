@@ -7,6 +7,7 @@ import { Track } from "../../domain/entities/Track";
 import { VoteSnapshot } from "../../domain/services/VoteSnapshot";
 
 export type WSData = {
+    sessionId?: string;
     userId?: string;
     username?: string;
     roomId?: string;
@@ -15,6 +16,7 @@ export type WSData = {
 
 export type BunWS = ServerWebSocket<WSData>;
 export type AuthenticatedWSData = WSData & {
+    sessionId: string;
     userId: string;
     username: string;
     authenticated: true;

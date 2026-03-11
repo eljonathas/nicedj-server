@@ -1,68 +1,70 @@
 import type { Context, Next } from "hono";
-import { JwtService } from "../../../infra/auth/JwtService";
+import type {
+    AuthSessionService,
+    AuthenticatedSession,
+} from "../../../application/services/AuthSessionService";
+import { readSessionTokenFromContext } from "../../../infra/auth/authSession";
+import { getAuthSessionService } from "../../../infra/auth/authSessionRuntime";
 
 export type AuthenticatedRequestUser = {
-  userId: string;
-  username: string;
+    sessionId: string;
+    userId: string;
+    username: string;
 };
 
-function parseBearerToken(authHeader: string | undefined) {
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return null;
-  }
+function applyAuthenticatedSession(c: Context, session: AuthenticatedSession) {
+    c.set("sessionId", session.id);
+    c.set("userId", session.userId);
+    c.set("username", session.username);
+    c.set("authSession", session);
 
-  const token = authHeader.slice(7).trim();
-  return token.length > 0 ? token : null;
-}
-
-function applyAuthenticatedUser(c: Context, user: AuthenticatedRequestUser) {
-  c.set("userId", user.userId);
-  c.set("username", user.username);
-  return user;
-}
-
-function getJwtService() {
-  return new JwtService();
+    return {
+        sessionId: session.id,
+        userId: session.userId,
+        username: session.username,
+    };
 }
 
 export async function resolveAuthenticatedUser(
-  c: Context,
+    c: Context,
+    authSessionService: AuthSessionService = getAuthSessionService(),
 ): Promise<AuthenticatedRequestUser | null> {
-  const existingUserId = c.get("userId") as string | undefined;
-  const existingUsername = c.get("username") as string | undefined;
+    const existingSessionId = c.get("sessionId") as string | undefined;
+    const existingUserId = c.get("userId") as string | undefined;
+    const existingUsername = c.get("username") as string | undefined;
 
-  if (existingUserId && existingUsername) {
-    return {
-      userId: existingUserId,
-      username: existingUsername,
-    };
-  }
+    if (existingSessionId && existingUserId && existingUsername) {
+        return {
+            sessionId: existingSessionId,
+            userId: existingUserId,
+            username: existingUsername,
+        };
+    }
 
-  const token = parseBearerToken(c.req.header("Authorization"));
-  if (!token) {
-    return null;
-  }
+    const sessionToken = readSessionTokenFromContext(c);
+    if (!sessionToken) {
+        return null;
+    }
 
-  try {
-    const payload = await getJwtService().verifyAccessToken(token);
-    return applyAuthenticatedUser(c, {
-      userId: payload.userId,
-      username: payload.username,
-    });
-  } catch {
-    return null;
-  }
+    const session = await authSessionService.authenticate(sessionToken);
+    if (!session) {
+        return null;
+    }
+
+    return applyAuthenticatedSession(c, session);
 }
 
-export async function authMiddleware(c: Context, next: Next) {
-  if (!parseBearerToken(c.req.header("Authorization"))) {
-    return c.json({ error: "Missing or invalid authorization header" }, 401);
-  }
+export function createAuthMiddleware(authSessionService: AuthSessionService) {
+    return async function authMiddleware(c: Context, next: Next) {
+        if (!readSessionTokenFromContext(c)) {
+            return c.json({ error: "Missing or invalid session" }, 401);
+        }
 
-  const user = await resolveAuthenticatedUser(c);
-  if (!user) {
-    return c.json({ error: "Invalid or expired token" }, 401);
-  }
+        const user = await resolveAuthenticatedUser(c, authSessionService);
+        if (!user) {
+            return c.json({ error: "Invalid or expired session" }, 401);
+        }
 
-  await next();
+        await next();
+    };
 }

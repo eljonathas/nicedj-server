@@ -6,12 +6,28 @@ import { presentUserAvatar } from '../../shared/avatarPresenter';
 import { RegisterUserUseCase } from '../../../application/use-cases/auth/RegisterUserUseCase';
 import { LoginUseCase } from '../../../application/use-cases/auth/LoginUseCase';
 import { GetCurrentUserUseCase } from '../../../application/use-cases/auth/GetCurrentUserUseCase';
+import { AuthSessionService } from '../../../application/services/AuthSessionService';
+import {
+    clearAuthCookies,
+    setAuthCookies,
+} from '../../../infra/auth/authSession';
+
+function getRequestIp(c: Context) {
+    const forwardedFor = c.req.header('X-Forwarded-For')?.split(',')[0]?.trim()
+    if (forwardedFor) {
+        return forwardedFor
+    }
+
+    return c.req.header('X-Real-IP')?.trim() || null
+}
 
 export class AuthController {
     constructor(
         private readonly registerUserUseCase: RegisterUserUseCase,
         private readonly loginUseCase: LoginUseCase,
-        private readonly getCurrentUserUseCase: GetCurrentUserUseCase
+        private readonly getCurrentUserUseCase: GetCurrentUserUseCase,
+        private readonly authSessionService: AuthSessionService,
+        private readonly onSessionRevoked?: (sessionId: string) => void
     ) { }
 
     async register(c: Context) {
@@ -40,8 +56,16 @@ export class AuthController {
                 password: body.password,
             });
 
+            const session = await this.authSessionService.createSession({
+                userId: result.user.id,
+                username: result.user.username,
+                userAgent: c.req.header('User-Agent') ?? null,
+                ipAddress: getRequestIp(c),
+            });
+
+            setAuthCookies(c, session);
+
             return c.json({
-                ...result,
                 user: await presentUserAvatar(result.user),
             }, 200);
         } catch (error: any) {
@@ -50,6 +74,20 @@ export class AuthController {
             }
             return c.json({ error: "Internal server error" }, 500);
         }
+    }
+
+    async session(c: Context) {
+        return c.body(null, 204);
+    }
+
+    async logout(c: Context) {
+        const sessionId = c.get('sessionId') as string | undefined
+        if (sessionId) {
+            await this.authSessionService.revokeSession(sessionId)
+            this.onSessionRevoked?.(sessionId)
+        }
+        clearAuthCookies(c);
+        return c.body(null, 204);
     }
 
     async me(c: Context) {

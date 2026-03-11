@@ -9,12 +9,13 @@ import { RoomManagementService } from "../../application/services/RoomManagement
 import { RoomService } from "../../application/services/RoomService";
 import { SocialService } from "../../application/services/SocialService";
 import { UserProfileService } from "../../application/services/UserProfileService";
+import { AuthSessionService } from "../../application/services/AuthSessionService";
 import { GetCurrentUserUseCase } from "../../application/use-cases/auth/GetCurrentUserUseCase";
 import { LoginUseCase } from "../../application/use-cases/auth/LoginUseCase";
 import { RegisterUserUseCase } from "../../application/use-cases/auth/RegisterUserUseCase";
 import { SendChatMessageUseCase } from "../../application/use-cases/chat/SendChatMessageUseCase";
 import { CreateRoomUseCase } from "../../application/use-cases/rooms/CreateRoomUseCase";
-import { JwtService } from "../../infra/auth/JwtService";
+import { getAuthSessionService } from "../../infra/auth/authSessionRuntime";
 import { AvatarCatalogService } from "../../infra/catalog/AvatarCatalogService";
 import { MediaResolverService } from "../../infra/media/MediaResolverService";
 import { DrizzleChatRepository } from "../../infra/repositories/DrizzleChatRepository";
@@ -32,7 +33,8 @@ import { EconomyController } from "./controllers/EconomyController";
 import { SocialController } from "./controllers/SocialController";
 import { UserController } from "./controllers/UserController";
 import { ChatController } from "./controllers/ChatController";
-import { authMiddleware } from "./middleware/authMiddleware";
+import { createAuthMiddleware } from "./middleware/authMiddleware";
+import { createCsrfMiddleware } from "./middleware/csrfMiddleware";
 import {
     createRateLimitMiddleware,
     getClientIp,
@@ -45,18 +47,16 @@ import { DrizzleUserRepository } from "../../infra/repositories/DrizzleUserRepos
 import { DrizzleUserProfileRepository } from "../../infra/repositories/DrizzleUserProfileRepository";
 import { ChatService } from "../../application/services/ChatService";
 import type { WSData } from "../ws/WsGateway";
+import { ALLOWED_ORIGINS } from "./security/allowedOrigins";
 
 const app = new Hono();
 
 app.use(
     "*",
     cors({
-        origin: [
-            "https://nicedj.jonathas.link",
-            "https://www.nicedj.jonathas.link",
-        ],
+        origin: ALLOWED_ORIGINS,
         allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allowHeaders: ["Content-Type", "Authorization"],
+        allowHeaders: ["Content-Type", "X-CSRF-Token"],
         credentials: true,
     }),
 );
@@ -86,12 +86,12 @@ const socialRepository = new DrizzleSocialRepository();
 const userProfileRepository = new DrizzleUserProfileRepository();
 const playlistRepository = new DrizzlePlaylistRepository();
 const economyRepository = new DrizzleEconomyRepository();
-const jwtService = new JwtService();
+const authSessionService = getAuthSessionService();
 const mediaResolver = new MediaResolverService();
 const avatarCatalog = new AvatarCatalogService();
 const progressionService = new ProgressionService(userRepository);
 const registerUserUseCase = new RegisterUserUseCase(userRepository);
-const loginUseCase = new LoginUseCase(userRepository, jwtService);
+const loginUseCase = new LoginUseCase(userRepository);
 const getCurrentUserUseCase = new GetCurrentUserUseCase(userRepository);
 const createRoomUseCase = new CreateRoomUseCase(roomRepository, userRepository);
 const roomAccessService = new RoomAccessService(roomAccessRepository);
@@ -109,11 +109,15 @@ const sendChatUseCase = new SendChatMessageUseCase(
     roomRepository,
     userRepository,
 );
-const wsGateway = new WsGateway(sendChatUseCase);
+const wsGateway = new WsGateway(sendChatUseCase, authSessionService);
+const authMiddleware = createAuthMiddleware(authSessionService);
+const csrfMiddleware = createCsrfMiddleware(authSessionService);
 const authController = new AuthController(
     registerUserUseCase,
     loginUseCase,
     getCurrentUserUseCase,
+    authSessionService,
+    (sessionId) => wsGateway.disconnectSession(sessionId),
 );
 const playlistController = new PlaylistController(
     new PlaylistService(playlistRepository, mediaResolver, progressionService),
@@ -144,6 +148,9 @@ app.post("/api/auth/register", authRateLimit, (c) =>
     authController.register(c),
 );
 app.post("/api/auth/login", authRateLimit, (c) => authController.login(c));
+app.post("/api/auth/logout", authMiddleware, csrfMiddleware, (c) =>
+    authController.logout(c),
+);
 app.get("/api/rooms", (c) => roomController.list(c));
 app.get("/api/rooms/:slug", (c) => roomController.getBySlug(c));
 app.get("/api/badges", (c) => userController.listAllBadges(c));
@@ -153,27 +160,28 @@ app.get("/api/store", (c) => economyController.listStore(c));
 
 // Protected routes — Auth
 app.get("/api/auth/me", authMiddleware, (c) => authController.me(c));
-app.post("/api/rooms", authMiddleware, (c) => roomController.create(c));
-app.post("/api/rooms/join", authMiddleware, (c) => roomController.join(c));
+app.get("/api/auth/session", authMiddleware, (c) => authController.session(c));
+app.post("/api/rooms", authMiddleware, csrfMiddleware, (c) => roomController.create(c));
+app.post("/api/rooms/join", authMiddleware, csrfMiddleware, (c) => roomController.join(c));
 app.get("/api/rooms/:roomId/management", authMiddleware, (c) =>
     roomManagementController.getOverview(c),
 );
 app.get("/api/rooms/:roomId/audit-logs", authMiddleware, (c) =>
     roomManagementController.getAuditLogs(c),
 );
-app.patch("/api/rooms/:roomId/settings", authMiddleware, (c) =>
+app.patch("/api/rooms/:roomId/settings", authMiddleware, csrfMiddleware, (c) =>
     roomManagementController.updateSettings(c),
 );
-app.put("/api/rooms/:roomId/roles/:userId", authMiddleware, (c) =>
+app.put("/api/rooms/:roomId/roles/:userId", authMiddleware, csrfMiddleware, (c) =>
     roomManagementController.setRole(c),
 );
-app.put("/api/rooms/:roomId/queue-access/:userId", authMiddleware, (c) =>
+app.put("/api/rooms/:roomId/queue-access/:userId", authMiddleware, csrfMiddleware, (c) =>
     roomManagementController.setQueueAccess(c),
 );
-app.post("/api/rooms/:roomId/emojis", authMiddleware, (c) =>
+app.post("/api/rooms/:roomId/emojis", authMiddleware, csrfMiddleware, (c) =>
     roomManagementController.createEmoji(c),
 );
-app.delete("/api/rooms/:roomId/emojis/:emojiId", authMiddleware, (c) =>
+app.delete("/api/rooms/:roomId/emojis/:emojiId", authMiddleware, csrfMiddleware, (c) =>
     roomManagementController.deleteEmoji(c),
 );
 
@@ -182,41 +190,41 @@ app.get("/api/playlists", authMiddleware, (c) => playlistController.list(c));
 app.get("/api/media/search", authMiddleware, mediaRateLimit, (c) =>
     mediaController.search(c),
 );
-app.post("/api/playlists", authMiddleware, (c) => playlistController.create(c));
-app.put("/api/playlists/:id", authMiddleware, (c) =>
+app.post("/api/playlists", authMiddleware, csrfMiddleware, (c) => playlistController.create(c));
+app.put("/api/playlists/:id", authMiddleware, csrfMiddleware, (c) =>
     playlistController.update(c),
 );
-app.delete("/api/playlists/:id", authMiddleware, (c) =>
+app.delete("/api/playlists/:id", authMiddleware, csrfMiddleware, (c) =>
     playlistController.remove(c),
 );
 app.get("/api/playlists/:id/tracks", authMiddleware, (c) =>
     playlistController.getTracks(c),
 );
-app.post("/api/playlists/:id/tracks", authMiddleware, mediaRateLimit, (c) =>
+app.post("/api/playlists/:id/tracks", authMiddleware, csrfMiddleware, mediaRateLimit, (c) =>
     playlistController.addTrack(c),
 );
-app.put("/api/playlists/:id/tracks/reorder", authMiddleware, (c) =>
+app.put("/api/playlists/:id/tracks/reorder", authMiddleware, csrfMiddleware, (c) =>
     playlistController.reorderTracks(c),
 );
-app.delete("/api/playlists/:id/tracks/:trackId", authMiddleware, (c) =>
+app.delete("/api/playlists/:id/tracks/:trackId", authMiddleware, csrfMiddleware, (c) =>
     playlistController.removeTrack(c),
 );
 
 // Protected routes — Economy
 app.get("/api/wallet", authMiddleware, (c) => economyController.getBalance(c));
-app.post("/api/store/purchase", authMiddleware, (c) =>
+app.post("/api/store/purchase", authMiddleware, csrfMiddleware, (c) =>
     economyController.purchase(c),
 );
-app.post("/api/store/equip", authMiddleware, (c) => economyController.equip(c));
+app.post("/api/store/equip", authMiddleware, csrfMiddleware, (c) => economyController.equip(c));
 app.get("/api/inventory", authMiddleware, (c) =>
     economyController.getInventory(c),
 );
 
 // Protected routes — Social
-app.post("/api/fans/:userId", authMiddleware, (c) =>
+app.post("/api/fans/:userId", authMiddleware, csrfMiddleware, (c) =>
     socialController.follow(c),
 );
-app.delete("/api/fans/:userId", authMiddleware, (c) =>
+app.delete("/api/fans/:userId", authMiddleware, csrfMiddleware, (c) =>
     socialController.unfollow(c),
 );
 app.get("/api/fans/followers", authMiddleware, (c) =>
@@ -225,16 +233,16 @@ app.get("/api/fans/followers", authMiddleware, (c) =>
 app.get("/api/fans/following", authMiddleware, (c) =>
     socialController.getFollowing(c),
 );
-app.post("/api/friends/request/:userId", authMiddleware, (c) =>
+app.post("/api/friends/request/:userId", authMiddleware, csrfMiddleware, (c) =>
     socialController.sendFriendRequest(c),
 );
-app.post("/api/friends/accept/:requestId", authMiddleware, (c) =>
+app.post("/api/friends/accept/:requestId", authMiddleware, csrfMiddleware, (c) =>
     socialController.acceptFriendRequest(c),
 );
-app.post("/api/friends/reject/:requestId", authMiddleware, (c) =>
+app.post("/api/friends/reject/:requestId", authMiddleware, csrfMiddleware, (c) =>
     socialController.rejectFriendRequest(c),
 );
-app.delete("/api/friends/:friendshipId", authMiddleware, (c) =>
+app.delete("/api/friends/:friendshipId", authMiddleware, csrfMiddleware, (c) =>
     socialController.removeFriend(c),
 );
 app.get("/api/friends", authMiddleware, (c) => socialController.listFriends(c));
@@ -246,10 +254,10 @@ app.get("/api/friends/pending", authMiddleware, (c) =>
 app.get("/api/rooms/:roomId/messages", authMiddleware, (c) =>
     chatController.getMessages(c),
 );
-app.delete("/api/rooms/:roomId/messages/:messageId", authMiddleware, (c) =>
+app.delete("/api/rooms/:roomId/messages/:messageId", authMiddleware, csrfMiddleware, (c) =>
     chatController.deleteMessage(c),
 );
-app.post("/api/rooms/:roomId/clear-chat", authMiddleware, (c) =>
+app.post("/api/rooms/:roomId/clear-chat", authMiddleware, csrfMiddleware, (c) =>
     chatController.clearChat(c),
 );
 

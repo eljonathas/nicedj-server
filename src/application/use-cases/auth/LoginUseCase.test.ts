@@ -6,7 +6,6 @@ import { ApplicationError, NotFoundError } from "../../errors/ApplicationError";
 
 describe("LoginUseCase", () => {
     let mockUserRepository: IUserRepository;
-    let mockJwtService: any;
     let useCase: LoginUseCase;
 
     beforeEach(() => {
@@ -18,13 +17,7 @@ describe("LoginUseCase", () => {
             update: mock(async () => {}),
         } as unknown as IUserRepository;
 
-        mockJwtService = {
-            signAccessToken: mock(async () => "mock-access-token"),
-            signRefreshToken: mock(async () => "mock-refresh-token"),
-            verifyToken: mock(async () => ({})),
-        };
-
-        useCase = new LoginUseCase(mockUserRepository, mockJwtService);
+        useCase = new LoginUseCase(mockUserRepository);
     });
 
     it("should login successfully with correct credentials", async () => {
@@ -40,8 +33,6 @@ describe("LoginUseCase", () => {
             password: "secret123",
         });
 
-        expect(result.accessToken).toBe("mock-access-token");
-        expect(result.refreshToken).toBe("mock-refresh-token");
         expect(result.user.username).toBe("dj_test");
         expect(result.user.level).toBe(1);
         expect(result.user.xp).toBe(0);

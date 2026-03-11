@@ -1,81 +1,82 @@
-import { beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it, mock } from "bun:test";
 import { Hono } from "hono";
-import { SignJWT } from "jose";
-import { JwtService } from "../../../infra/auth/JwtService";
-import { authMiddleware } from "./authMiddleware";
+import { AuthSessionService } from "../../../application/services/AuthSessionService";
+import { hashToken } from "../../../infra/auth/authSession";
+import { createAuthMiddleware } from "./authMiddleware";
 
 describe("authMiddleware", () => {
-    const jwtService = new JwtService("middleware-secret");
-    const legacySecret = new TextEncoder().encode("middleware-secret");
     let app: Hono;
+    let authSessionService: AuthSessionService;
 
     beforeEach(() => {
-        process.env.JWT_SECRET = "middleware-secret";
+        authSessionService = new AuthSessionService({
+            create: mock(async () => {}),
+            findById: mock(async (id: string) =>
+                id === "session-1"
+                    ? {
+                          id,
+                          userId: "user-1",
+                          username: "alice",
+                          tokenHash: hashToken("abc"),
+                          csrfTokenHash: hashToken("csrf-token"),
+                          userAgent: null,
+                          ipAddress: null,
+                          expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+                          revokedAt: null,
+                          createdAt: new Date("2026-01-01T00:00:00.000Z"),
+                          updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+                          lastUsedAt: new Date("2026-01-01T00:00:00.000Z"),
+                      }
+                    : null,
+            ),
+            revoke: mock(async () => {}),
+        });
+
         app = new Hono();
-        app.get("/private", authMiddleware, (c) => {
+        app.get("/private", createAuthMiddleware(authSessionService), (c) => {
             const context = c as any;
             return c.json({
+                sessionId: context.get("sessionId"),
                 userId: context.get("userId"),
                 username: context.get("username"),
             });
         });
     });
 
-    it("allows access tokens", async () => {
-        const accessToken = await jwtService.signAccessToken({
-            userId: "user-1",
-            username: "alice",
-        });
-
+    it("allows valid session cookies", async () => {
         const response = await app.request("http://localhost/private", {
             headers: {
-                Authorization: `Bearer ${accessToken}`,
+                Cookie: "nicedj_session=session-1.abc",
             },
         });
 
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({
+            sessionId: "session-1",
             userId: "user-1",
             username: "alice",
         });
     });
 
-    it("rejects refresh tokens", async () => {
-        const refreshToken = await jwtService.signRefreshToken({
-            userId: "user-1",
-        });
-
-        const response = await app.request("http://localhost/private", {
-            headers: {
-                Authorization: `Bearer ${refreshToken}`,
-            },
-        });
+    it("rejects requests without a session cookie", async () => {
+        const response = await app.request("http://localhost/private");
 
         expect(response.status).toBe(401);
         expect(await response.json()).toEqual({
-            error: "Invalid or expired token",
+            error: "Missing or invalid session",
         });
     });
 
-    it("rejects legacy access tokens without the required claims", async () => {
-        const accessToken = await new SignJWT({
-            userId: "user-1",
-            username: "alice",
-        })
-            .setProtectedHeader({ alg: "HS256" })
-            .setIssuedAt()
-            .setExpirationTime("15m")
-            .sign(legacySecret);
-
+    it("rejects invalid sessions", async () => {
         const response = await app.request("http://localhost/private", {
             headers: {
-                Authorization: `Bearer ${accessToken}`,
+                Cookie: "nicedj_session=unknown.abc",
             },
         });
 
         expect(response.status).toBe(401);
         expect(await response.json()).toEqual({
-            error: "Invalid or expired token",
+            error: "Invalid or expired session",
         });
     });
 });

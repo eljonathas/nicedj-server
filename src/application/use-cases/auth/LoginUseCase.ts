@@ -1,5 +1,4 @@
 import type { IUserRepository } from "../../../domain/repositories/IUserRepository";
-import { JwtService } from "../../../infra/auth/JwtService";
 import { ApplicationError, NotFoundError } from "../../errors/ApplicationError";
 import {
     normalizePlatformRoleName,
@@ -12,8 +11,6 @@ export interface LoginRequest {
 }
 
 export interface LoginResponse {
-    accessToken: string;
-    refreshToken: string;
     user: {
         id: string;
         username: string;
@@ -26,10 +23,7 @@ export interface LoginResponse {
 }
 
 export class LoginUseCase {
-    constructor(
-        private userRepository: IUserRepository,
-        private jwtService: JwtService,
-    ) {}
+    constructor(private userRepository: IUserRepository) {}
 
     async execute(request: LoginRequest): Promise<LoginResponse> {
         const user = await this.userRepository.findByEmail(request.email);
@@ -42,17 +36,7 @@ export class LoginUseCase {
             throw new ApplicationError("Invalid email or password");
         }
 
-        const [accessToken, refreshToken] = await Promise.all([
-            this.jwtService.signAccessToken({
-                userId: user.id,
-                username: user.username,
-            }),
-            this.jwtService.signRefreshToken({ userId: user.id }),
-        ]);
-
         return {
-            accessToken,
-            refreshToken,
             user: {
                 id: user.id,
                 username: user.username,

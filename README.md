@@ -7,9 +7,10 @@ Back-end do NiceDJ — clone funcional do plug.dj.
 - **Runtime:** Bun
 - **Language:** TypeScript
 - **Database:** PostgreSQL + Drizzle ORM
+- **Session Store:** Redis
 - **HTTP:** Hono
 - **WebSocket:** Bun native WebSocket
-- **Auth:** JWT (jose) + bcrypt (Bun.password)
+- **Auth:** sessão server-side + cookies `HttpOnly`/`Secure` + bcrypt (Bun.password)
 
 ## Setup Local
 
@@ -17,7 +18,7 @@ Back-end do NiceDJ — clone funcional do plug.dj.
 # 1. Copie o .env
 cp .env.example .env
 
-# 2. Suba o Postgres
+# 2. Suba o Postgres e o Redis
 docker-compose up -d
 
 # 3. Instale deps
@@ -56,8 +57,9 @@ src/
 │   ├── errors/       # ApplicationError, NotFoundError, ConflictError
 │   └── use-cases/    # auth/, rooms/, chat/
 ├── infra/            # Implementações concretas
-│   ├── auth/         # JwtService
+│   ├── auth/         # Sessão opaca, cookies e segurança de autenticação
 │   ├── db/           # Drizzle config, schema, seed
+│   ├── redis/        # Cliente Redis para sessão server-side
 │   ├── media/        # MediaResolverService (YT/SC)
 │   └── repositories/ # Drizzle repos
 └── presentation/     # Transport layer
@@ -69,7 +71,9 @@ src/
 
 ### Auth
 - `POST /api/auth/register` — Registro (público)
-- `POST /api/auth/login` — Login retorna JWT (público)
+- `POST /api/auth/login` — Login cria sessão opaca no Redis (público)
+- `POST /api/auth/logout` — Revoga a sessão atual (protegido + CSRF)
+- `GET /api/auth/session` — Probe leve de sessão (protegido)
 - `GET /api/auth/me` — Dados do usuário (protegido)
 
 ### Rooms
@@ -77,7 +81,7 @@ src/
 - `POST /api/rooms/join` — Entrar em sala (protegido)
 
 ### WebSocket
-- `GET /ws?token=<JWT>` — Conexão WS autenticada
+- `GET /ws?csrf=<token>` — Conexão WS autenticada por cookie de sessão + CSRF
 
 ## WS Protocol v1
 

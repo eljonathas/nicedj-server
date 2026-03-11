@@ -1,4 +1,4 @@
-import { JwtService } from "../../infra/auth/JwtService";
+import type { AuthSessionService } from "../../application/services/AuthSessionService";
 import { DrizzleUserRepository } from "../../infra/repositories/DrizzleUserRepository";
 import { ProgressionService } from "../../application/services/ProgressionService";
 import type { SendChatMessageUseCase } from "../../application/use-cases/chat/SendChatMessageUseCase";
@@ -17,6 +17,9 @@ import {
 import { WsPublisher } from "./WsPublisher";
 import { WsRoomDataService } from "./WsRoomDataService";
 import { WsStateStore } from "./WsStateStore";
+import { readSessionTokenFromRequest } from "../../infra/auth/authSession";
+import { getWebSocketUpgradeHeaders } from "./auth";
+import { isAllowedOrigin } from "../http/security/allowedOrigins";
 import type {
     AuthenticatedBunWS,
     BunWS,
@@ -48,7 +51,7 @@ type WsGatewayOptions = {
 };
 
 export class WsGateway {
-    private readonly jwtService: JwtService;
+    private readonly authSessionService: AuthSessionService;
     private readonly state: WsStateStore;
     private readonly commandService: WsCommandService;
     private readonly authenticationTimeoutMs: number;
@@ -71,10 +74,10 @@ export class WsGateway {
 
     constructor(
         sendChatMessageUseCase: SendChatMessageUseCase,
-        jwtService?: JwtService,
+        authSessionService: AuthSessionService,
         options: WsGatewayOptions = {},
     ) {
-        this.jwtService = jwtService ?? new JwtService();
+        this.authSessionService = authSessionService;
         this.state = new WsStateStore();
         this.authenticationTimeoutMs = options.authenticationTimeoutMs ?? 5_000;
         this.maxMessageBytes = options.maxMessageBytes ?? 4_096;
@@ -193,19 +196,46 @@ export class WsGateway {
         req: Request,
         server: UpgradeServer,
     ): Promise<boolean> {
+        if (!isAllowedOrigin(req.headers.get("Origin"))) {
+            return false;
+        }
+
+        const sessionToken = readSessionTokenFromRequest(req);
+        const csrfToken = new URL(req.url).searchParams.get("csrf");
+        if (!sessionToken || !csrfToken) {
+            return false;
+        }
+
+        const session = await this.authSessionService.authenticate(sessionToken);
+        if (!session || !this.authSessionService.verifyCsrf(session, csrfToken)) {
+            return false;
+        }
+
         return server.upgrade(req, {
+            headers: getWebSocketUpgradeHeaders(
+                req.headers.get("Sec-WebSocket-Protocol"),
+            ),
             data: {
-                authenticated: false,
+                authenticated: true,
+                sessionId: session.id,
+                userId: session.userId,
+                username: session.username,
             },
         });
     }
 
     onOpen(ws: BunWS) {
         this.socketRateLimitKeys.set(ws, `socket-${++this.nextSocketKey}`);
-        this.scheduleAuthenticationTimeout(ws);
+        if (this.isAuthenticated(ws)) {
+            this.state.registerSocket(this.asAuthenticatedSocket(ws));
+        } else {
+            this.scheduleAuthenticationTimeout(ws);
+        }
         ws.send(
             createAck("connected", "", {
-                authenticated: false,
+                authenticated: this.isAuthenticated(ws),
+                userId: ws.data.userId,
+                username: ws.data.username,
             }),
         );
     }
@@ -220,6 +250,16 @@ export class WsGateway {
         void this.commandService.handleSocketClose(
             this.asAuthenticatedSocket(ws),
         );
+    }
+
+    disconnectSession(sessionId: string) {
+        for (const socket of this.state.getSockets()) {
+            if (socket.data.sessionId !== sessionId) {
+                continue;
+            }
+
+            socket.close(4401, "Session revoked");
+        }
     }
 
     getPublicRoomState(roomId: string): PublicRoomState {
@@ -275,9 +315,7 @@ export class WsGateway {
         }
 
         if (!this.isAuthenticated(ws) && command !== "authenticate") {
-            ws.send(
-                createError("Authentication required", parsed.requestId),
-            );
+            ws.send(createError("Authentication required", parsed.requestId));
             return;
         }
 
@@ -298,12 +336,13 @@ export class WsGateway {
 
     private async handleAuthenticate(
         ws: BunWS,
-        payload: { token?: string },
+        _payload: { token?: string },
         requestId?: string,
     ) {
         if (this.isAuthenticated(ws)) {
             ws.send(
                 createAck("authenticate", requestId || "", {
+                    sessionId: ws.data.sessionId,
                     userId: ws.data.userId,
                     username: ws.data.username,
                 }),
@@ -311,30 +350,8 @@ export class WsGateway {
             return;
         }
 
-        const token =
-            typeof payload?.token === "string" ? payload.token.trim() : "";
-        if (!token) {
-            ws.send(createError("Token is required", requestId));
-            return;
-        }
-
-        try {
-            const validated = await this.jwtService.verifyAccessToken(token);
-            ws.data.userId = validated.userId;
-            ws.data.username = validated.username;
-            ws.data.authenticated = true;
-            this.state.registerSocket(this.asAuthenticatedSocket(ws));
-            this.clearAuthenticationTimeout(ws);
-            ws.send(
-                createAck("authenticate", requestId || "", {
-                    userId: validated.userId,
-                    username: validated.username,
-                }),
-            );
-        } catch {
-            ws.send(createError("Invalid access token", requestId));
-            ws.close(4401, "Unauthorized");
-        }
+        ws.send(createError("Authentication required", requestId));
+        ws.close(4401, "Unauthorized");
     }
 
     private resolveDisconnectGraceMs() {
@@ -376,7 +393,10 @@ export class WsGateway {
 
     private isAuthenticated(ws: BunWS) {
         return Boolean(
-            ws.data.authenticated && ws.data.userId && ws.data.username,
+            ws.data.authenticated &&
+                ws.data.sessionId &&
+                ws.data.userId &&
+                ws.data.username,
         );
     }
 
