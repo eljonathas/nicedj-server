@@ -110,10 +110,12 @@ Todas as mensagens seguem o formato:
 - Logs HTTP agora saem em JSON, uma linha por evento.
 - Cada request recebe `X-Request-Id`; use esse valor para correlacionar erro no cliente com o backend.
 - O fluxo de importacao do Spotify registra `jobId`, status do job, falhas de upstream e resumo final da importacao.
+- Na subida do servidor, o bootstrap executa `PING` no Redis e `select 1` no Postgres; sucesso e falha saem em log estruturado antes do `Bun.serve`.
+- `GET /health` agora valida Postgres e Redis em tempo real e retorna `503` quando alguma dependencia externa estiver indisponivel.
 
 ## Test Suite
 
 ```bash
 bun test
-# 90 tests, 19 files, 0 failures
+# 212 tests, 57 files, 0 failures
 ```

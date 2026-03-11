@@ -21,6 +21,10 @@ import { getAuthSessionService } from "../../infra/auth/authSessionRuntime";
 import { AvatarCatalogService } from "../../infra/catalog/AvatarCatalogService";
 import { MediaResolverService } from "../../infra/media/MediaResolverService";
 import { SpotifyPlaylistGatewayService } from "../../infra/media/SpotifyPlaylistGatewayService";
+import {
+    checkExternalDependencies,
+    ensureExternalDependenciesReady,
+} from "../../infra/observability/externalDependencyChecks";
 import { logger } from "../../infra/observability/logger";
 import { DrizzleChatRepository } from "../../infra/repositories/DrizzleChatRepository";
 import { DrizzleEconomyRepository } from "../../infra/repositories/DrizzleEconomyRepository";
@@ -312,13 +316,32 @@ app.post("/api/rooms/:roomId/clear-chat", authMiddleware, csrfMiddleware, (c) =>
 );
 
 // Health check
-app.get("/health", (c) =>
-    c.json({
-        status: "ok",
-        version: "v1",
-        timestamp: new Date().toISOString(),
-    }),
-);
+app.get("/health", async (c) => {
+    const health = await checkExternalDependencies({
+        source: "health",
+        logFailures: true,
+        logSuccesses: false,
+        logSummary: false,
+    });
+
+    return c.json(
+        {
+            status: health.ok ? "ok" : "degraded",
+            version: "v1",
+            timestamp: new Date().toISOString(),
+            dependencies: Object.fromEntries(
+                health.results.map((dependency) => [
+                    dependency.name,
+                    {
+                        status: dependency.status,
+                        durationMs: dependency.durationMs,
+                    },
+                ]),
+            ),
+        },
+        health.ok ? 200 : 503,
+    );
+});
 
 // WS Gateway setup
 const port = Number(process.env.PORT) || 3000;
@@ -358,6 +381,7 @@ export const serverOptions = {
 };
 
 if (import.meta.main) {
+    await ensureExternalDependenciesReady();
     const server = Bun.serve(serverOptions);
     logger.info("http.server.started", {
         port,
