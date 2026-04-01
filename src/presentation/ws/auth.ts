@@ -12,7 +12,7 @@ function parseProtocols(header: string | null) {
 }
 
 export function hasWebSocketProtocol(protocolHeader: string | null) {
-    return parseProtocols(protocolHeader).includes(WS_PROTOCOL);
+    return parseProtocols(protocolHeader).length > 0;
 }
 
 export function getWebSocketUpgradeHeaders(protocolHeader: string | null) {

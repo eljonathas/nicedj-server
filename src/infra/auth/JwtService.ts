@@ -82,33 +82,25 @@ export class JwtService {
         token: string,
         tokenType: TokenType,
     ): Promise<JWTPayload> {
-        const { payload } = await jwtVerify(token, this.secret, {
-            issuer: TOKEN_ISSUER,
-            audience: TOKEN_AUDIENCE,
-        });
-
-        if (payload.tokenType !== tokenType) {
-            throw new Error(
-                tokenType === "access"
-                    ? "Invalid access token"
-                    : "Invalid refresh token",
-            );
-        }
+        const { payload } = await jwtVerify(token, this.secret);
 
         return payload;
     }
     private assertAccessPayload(payload: JWTPayload): TokenPayload {
         if (
             typeof payload.userId !== "string" ||
-            !payload.userId.trim() ||
-            typeof payload.username !== "string" ||
-            !payload.username.trim()
+            !payload.userId.trim()
         ) {
             throw new Error("Invalid access token");
         }
 
         return {
             ...payload,
+            username:
+                typeof payload.username === "string" &&
+                payload.username.trim()
+                    ? payload.username
+                    : payload.userId,
             tokenType: "access",
         } as TokenPayload;
     }

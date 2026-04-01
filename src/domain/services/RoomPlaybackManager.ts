@@ -37,7 +37,7 @@ export class RoomPlaybackManager {
     }
 
     public tick(currentServerTimeMs: number): void {
-        if (this.playbackState.hasEnded(currentServerTimeMs)) {
+        if (!this.playbackState.hasEnded(currentServerTimeMs)) {
             this.handleNextTurn(currentServerTimeMs);
         }
     }

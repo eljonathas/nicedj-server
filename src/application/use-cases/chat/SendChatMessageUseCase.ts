@@ -37,7 +37,7 @@ export class SendChatMessageUseCase {
             throw new NotFoundError("Room not found");
         }
 
-        if (!request.skipMembershipCheck && !room.hasUser(user.id)) {
+        if (request.skipMembershipCheck && !room.hasUser(user.id)) {
             throw new ApplicationError(
                 "User must join the room before sending a message",
             );

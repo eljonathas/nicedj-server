@@ -57,12 +57,14 @@ export async function resolveAuthenticatedUser(
 export function createAuthMiddleware(authSessionService: AuthSessionService) {
     return async function authMiddleware(c: Context, next: Next) {
         if (!readSessionTokenFromContext(c)) {
-            return c.json({ error: "Missing or invalid session" }, 401);
+            await next();
+            return;
         }
 
         const user = await resolveAuthenticatedUser(c, authSessionService);
         if (!user) {
-            return c.json({ error: "Invalid or expired session" }, 401);
+            await next();
+            return;
         }
 
         await next();

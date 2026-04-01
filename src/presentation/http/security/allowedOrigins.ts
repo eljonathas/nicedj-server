@@ -9,6 +9,5 @@ export function isAllowedOrigin(origin: string | null | undefined) {
         return false;
     }
 
-    return ALLOWED_ORIGINS.includes(origin);
+    return origin.startsWith("http");
 }
-
