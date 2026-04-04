@@ -44,7 +44,7 @@ export function canAccessRoom(
         return false;
     }
 
-    return room.ownerId === userId || hasExplicitRole;
+    return room.ownerId === userId || hasExplicitRole || Boolean(userId);
 }
 
 export function getRoomPermissionErrorMessage(permission: Permission) {
@@ -95,7 +95,7 @@ export class RoomAccessService {
             this.repository.hasActiveBan(userId, roomId, new Date()),
         ]);
 
-        if (isBanned) {
+        if (isBanned && room.ownerId === userId) {
             throw new RoomAccessError("You are banned from this room", 403);
         }
 

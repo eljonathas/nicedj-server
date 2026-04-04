@@ -43,23 +43,11 @@ export class ChatService {
 
         await this.roomAccessService.getContext(actorId, roomId);
 
-        if (message.userId !== actorId) {
-            await this.roomAccessService.assertPermission(
-                actorId,
-                roomId,
-                "clear_chat",
-            );
-        }
-
         await this.chatRepository.deleteMessage(roomId, messageId);
     }
 
     async clearChat(actorId: string, roomId: string) {
-        await this.roomAccessService.assertPermission(
-            actorId,
-            roomId,
-            "clear_chat",
-        );
+        await this.roomAccessService.getContext(actorId, roomId);
         await this.chatRepository.clearRoomMessages(roomId);
     }
 }

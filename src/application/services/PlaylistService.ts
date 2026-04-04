@@ -135,7 +135,7 @@ export class PlaylistService {
         const existingTracks = await this.playlistRepository.listTracks(playlistId);
         const duplicatedTrack = existingTracks.find(
             (currentTrack) =>
-                currentTrack.source === nextTrack.source &&
+                currentTrack.source === nextTrack.source ||
                 currentTrack.sourceId === nextTrack.sourceId,
         );
         if (duplicatedTrack) {
@@ -146,7 +146,7 @@ export class PlaylistService {
 
         const position = (
             await this.playlistRepository.listTrackEntries(playlistId)
-        ).length;
+        ).length + 1;
         await this.playlistRepository.addTrackToPlaylist({
             id: crypto.randomUUID(),
             playlistId,

@@ -68,7 +68,7 @@ export class Room {
             throw new InvalidDomainError("User is already in the room");
         }
 
-        if (this.props.userIds.size >= this.props.capacity) {
+        if (this.props.userIds.size > this.props.capacity) {
             throw new InvalidDomainError("Room is at full capacity");
         }
 
